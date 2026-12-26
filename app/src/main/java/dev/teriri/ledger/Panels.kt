@@ -1,0 +1,139 @@
+package dev.teriri.ledger
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
+    OutlinedTextField(text,{ update(if(number) it.filter(Char::isDigit).take(12) else it.take(256)) },
+        label={ Text(title) },singleLine=true,modifier=Modifier.fillMaxWidth(),
+        keyboardOptions=KeyboardOptions(keyboardType=when {
+            secret -> KeyboardType.Password
+            number -> KeyboardType.Number
+            else -> KeyboardType.Text
+        }),
+        visualTransformation=if(secret) PasswordVisualTransformation() else VisualTransformation.None)
+}
+
+@Composable
+fun Setup(vm:CashModel) {
+    var opening by remember { mutableStateOf("") }
+    var budget by remember { mutableStateOf("") }
+    var limit by remember { mutableStateOf("") }
+    Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        Label("❯ init",blue,18)
+        Label("建立本機帳本",size=23)
+        Label("TWD · 金額以整元記錄。收入請在金額前加 +。",muted,14)
+        Field("初始資產（可為 0）",opening,true) { opening=it }
+        Field("每月預算（選填）",budget,true) { budget=it }
+        Field("單筆支出超過多少元時提醒",limit,true) { limit=it }
+        if(vm.error.isNotEmpty()) Label(vm.error,coral)
+        Button(onClick={vm.setup(Settings(opening.toLong(),budget.toLongOrNull(),limit.toLong()))},
+            enabled=!vm.busy && opening.toLongOrNull()!=null && (limit.toLongOrNull()?:0)>0 &&
+                (budget.isBlank() || (budget.toLongOrNull()?:0)>0)) { Text("建立帳本") }
+        TextButton(onClick={vm.panel="還原備份"},enabled=!vm.busy) { Text("從本地備份還原") }
+    }
+}
+
+@Composable
+fun Panels(vm:CashModel) {
+    var password by remember { mutableStateOf("") }
+    var repeat by remember { mutableStateOf("") }
+    val create = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) {
+        if (it!=null && password.length>=8) vm.export(it,password)
+    }
+    val pick = rememberLauncherForActivityResult(OpenDocument()) {
+        if(it!=null) vm.preview(it,password)
+    }
+    fun close() {
+        vm.panel=""
+        vm.error=""
+        vm.restore=null
+    }
+    AlertDialog(onDismissRequest={ if(!vm.busy) close() },
+        title={ Label("❯ "+vm.panel,blue,18) },
+        text={
+            Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                when(vm.panel) {
+                    "新增交易","編輯交易" -> Editor(vm,vm.draft!!)
+                    "超過單筆支出門檻" -> {
+                        Label(vm.draft!!.line(),coral)
+                        Button(onClick={vm.save(vm.draft!!,true)},enabled=!vm.busy) { Text("確認入帳") }
+                    }
+                    "每月預算" -> {
+                        var value by remember { mutableStateOf(vm.book!!.settings.budget?.toString().orEmpty()) }
+                        Field("每月預算",value,true) { value=it }
+                        Button(onClick={vm.budget(value.toLong())},enabled=!vm.busy && (value.toLongOrNull()?:0)>0) { Text("立即套用") }
+                        TextButton(onClick={vm.budget(null)},enabled=!vm.busy) { Text("停用預算") }
+                    }
+                    "本地備份","還原備份" -> {
+                        val export = vm.panel=="本地備份"
+                        Label(if(export) "加密保存帳本、交易與預算。請妥善保管密碼，遺失後無法還原。" else "請輸入備份密碼，選擇 .ledger 檔案後會先顯示預覽。",muted,14)
+                        Field("備份密碼（至少 8 字元）",password,secret=true) { password=it }
+                        if(export) Field("再次輸入密碼",repeat,secret=true) { repeat=it }
+                        Button(enabled=!vm.busy && password.length>=8 && (!export || password==repeat),
+                            onClick={ if(export) create.launch("cash-"+vm.day+".ledger") else pick.launch(arrayOf("*/*")) }) {
+                            Text(if(export) "儲存加密備份" else "選擇備份檔")
+                        }
+                    }
+                    "確認覆蓋" -> {
+                        val snapshot = vm.restore!!
+                        Label("備份共 ${snapshot.entries.size} 筆 · 資產 $"+snapshot.assets.money())
+                        Label("將覆蓋目前 ${vm.book?.entries?.size ?: 0} 筆交易及設定，並清除復原紀錄。請先自行備份，覆蓋後無法復原。",coral)
+                        Button(onClick={vm.importBook()},enabled=!vm.busy) { Text("確認覆蓋還原") }
+                    }
+                }
+                if(vm.error.isNotBlank()) Label(vm.error,coral,13)
+            }
+        },confirmButton={ TextButton(onClick={close()},enabled=!vm.busy) { Text("取消") } })
+}
+
+@Composable
+fun Editor(vm:CashModel,entry:Entry) {
+    var item by remember { mutableStateOf(entry.item) }
+    var income by remember { mutableStateOf(entry.income) }
+    var amount by remember { mutableStateOf(entry.expression) }
+    var cat by remember { mutableStateOf(entry.category) }
+    var note by remember { mutableStateOf(entry.note) }
+    Row {
+        for (flag in listOf(false,true)) TextButton(onClick={income=flag; cat=vm.book!!.suggest(item,flag)}) {
+            Text((if(income==flag) "● " else "○ ")+(if(flag) "收入" else "支出"))
+        }
+    }
+    Field("品項",item) { item=it.take(64) }
+    if (entry.item.isEmpty()) {
+        val frequent = vm.book!!.entries.filter { it.income==income }.groupingBy {it.item}.eachCount()
+            .entries.sortedByDescending { it.value }.map { it.key }
+        val defaults = if(income) listOf("薪水","獎金") else listOf("早餐","午餐","晚餐","飲料","咖啡","加油")
+        Chips((frequent+defaults).distinct().take(9)) { item=it; cat=vm.book!!.suggest(it,income) }
+    }
+    Field("金額或算式",amount) { amount=it.take(128) }
+    Field("分類（可自訂）",cat) { cat=it.take(32) }
+    Chips(if(income) incomeCategories else expenseCategories) { cat=it }
+    Field("備註",note) { note=it }
+    Button(enabled=!vm.busy && item.isNotBlank() && cat.isNotBlank(),onClick={
+        try {
+            vm.error=""
+            vm.save(entry.copy(item=item.trim(),amount=Calculator(amount).amount(),income=income,
+                category=cat.trim(),expression=amount,note=note))
+        } catch(e:IllegalArgumentException) { vm.error=e.message.orEmpty() }
+    }) { Text("儲存") }
+    if(vm.panel=="編輯交易") TextButton(onClick={vm.delete(entry)},enabled=!vm.busy) { Label("刪除此筆",coral) }
+}
+
+@Composable
+fun Chips(names:List<String>,click:(String)->Unit) {
+    Row(Modifier.horizontalScroll(rememberScrollState())) {
+        names.forEach { name ->
+            Label(name,blue,14,Modifier.clickable { click(name) }.padding(8.dp))
+        }
+    }
+}
