@@ -1,0 +1,7 @@
+<resources>
+    <color name="terminal_bg">#0D1117</color>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/terminal_bg</item>
+        <item name="android:colorAccent">#60F5BB</item>
+    </style>
+</resources>
