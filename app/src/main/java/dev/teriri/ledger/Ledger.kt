@@ -41,7 +41,9 @@ data class Entry(
 }
 
 @Serializable
-data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), val version: Int = 1) {
+data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), val version: Int = 1,
+                val aliases: Map<String,String> = emptyMap(),
+                val rules: Map<String,String> = emptyMap(), val toolbar:List<String> = emptyList()) {
     val assets get() = entries.fold(settings.opening) { sum, e -> Math.addExact(sum, e.delta) }
 
     fun validate() {
@@ -49,7 +51,10 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         checkInput(version == 1 && s.slot == 1 && s.currency == "TWD" &&
             s.opening in 0..MAX_AMOUNT && s.limit in 1..MAX_AMOUNT &&
             (s.budget == null || s.budget in 1..MAX_AMOUNT), "帳本設定無效")
+        checkInput(toolbar.size<=availableKeys.size && toolbar.all { it in availableKeys }, "快捷列設定無效")
+        checkInput(rules.all { it.key.length in 2..65 && it.value.length in 1..32 }, "分類規則無效")
         UUID.fromString(s.ledgerId)
+        checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value) }, "別名無效")
         checkInput(entries.size <= 500000 && entries.distinctBy { it.id }.size == entries.size, "帳目重複或過多")
         for (e in entries) {
             UUID.fromString(e.id)
@@ -83,8 +88,10 @@ private val known = mapOf("早餐" to "餐飲", "午餐" to "餐飲", "晚餐" t
 fun Book.suggest(item: String, income: Boolean): String {
     val matches = entries.asReversed().filter { it.income == income }
     val options = if (income) incomeCategories else expenseCategories
-    return matches.firstOrNull { it.item == item }?.category
+    val prefix=if(income) "+" else "-"
+    return rules[prefix+item] ?: matches.firstOrNull { it.item == item }?.category
         ?: known[item]?.takeIf { it in options }
+        ?: rules.entries.filter { it.key.startsWith(prefix) && item.contains(it.key.drop(1)) }.maxByOrNull { it.key.length }?.value
         ?: matches.firstOrNull { item.contains(it.item) }?.category
         ?: known.entries.firstOrNull { it.value in options && item.contains(it.key) }?.value.orEmpty()
 }

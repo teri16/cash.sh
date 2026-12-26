@@ -54,6 +54,7 @@ fun Panels(vm:CashModel) {
         if(it!=null) vm.preview(it,password)
     }
     fun close() {
+        if(vm.panel=="指令歷史") vm.input=""
         vm.panel=""
         vm.error=""
         vm.restore=null
@@ -63,6 +64,7 @@ fun Panels(vm:CashModel) {
         text={
             Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 when(vm.panel) {
+                    "快捷列","確認刪除多筆","批次記帳","指令歷史" -> CommandPanel(vm)
                     "新增交易","編輯交易" -> Editor(vm,vm.draft!!)
                     "超過單筆支出門檻" -> {
                         Label(vm.draft!!.line(),coral)
@@ -93,7 +95,7 @@ fun Panels(vm:CashModel) {
                 }
                 if(vm.error.isNotBlank()) Label(vm.error,coral,13)
             }
-        },confirmButton={ TextButton(onClick={close()},enabled=!vm.busy) { Text("取消") } })
+        },confirmButton={ TextButton(onClick={close()},enabled=!vm.busy) { Text("Cancel") } })
 }
 
 @Composable
@@ -125,8 +127,8 @@ fun Editor(vm:CashModel,entry:Entry) {
             vm.save(entry.copy(item=item.trim(),amount=Calculator(amount).amount(),income=income,
                 category=cat.trim(),expression=amount,note=note))
         } catch(e:IllegalArgumentException) { vm.error=e.message.orEmpty() }
-    }) { Text("儲存") }
-    if(vm.panel=="編輯交易") TextButton(onClick={vm.delete(entry)},enabled=!vm.busy) { Label("刪除此筆",coral) }
+    }) { Text("Save") }
+    if(vm.panel=="編輯交易") TextButton(onClick={vm.delete(entry)},enabled=!vm.busy) { Label("Delete",coral) }
 }
 
 @Composable

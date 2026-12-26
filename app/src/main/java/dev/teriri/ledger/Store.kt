@@ -18,8 +18,20 @@ import javax.crypto.spec.SecretKeySpec
 data class Change(val previous: String?, val current: String?, val undone: Boolean = false,
                   @PrimaryKey(autoGenerate=true) val seq: Long = 0)
 
+@Entity(tableName="terminal")
+data class TerminalRecord(@PrimaryKey val name:String, val value:String)
+
+val upgrade1To2 = object: androidx.room.migration.Migration(1,2) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS terminal (name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(name))")
+    }
+}
+
 @Dao
 interface Journal {
+    @Query("SELECT value FROM terminal WHERE name=:key") fun read(key:String): String?
+    @Upsert fun write(record:TerminalRecord)
+    @Query("DELETE FROM terminal") fun clearTerminal()
     @Query("SELECT * FROM ledger_settings LIMIT 1") fun settings(): Settings?
     @Query("SELECT * FROM transactions ORDER BY time, id") fun rows(): List<Entry>
     @Upsert fun save(settings: Settings)
@@ -35,42 +47,69 @@ interface Journal {
     @Update fun update(change: Change)
 }
 
-@Database(entities=[Settings::class, Entry::class, Change::class], version=1)
+@Database(entities=[Settings::class, Entry::class, Change::class, TerminalRecord::class], version=2)
 abstract class LedgerDb: RoomDatabase() {
     abstract fun journal(): Journal
-    fun load() = journal().run { settings()?.let { Book(it, rows()) } }
+    fun load() = journal().run {
+        settings()?.let {
+            Book(it, rows(),
+                aliases=read("aliases")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),
+                rules=read("rules")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),
+                toolbar=read("toolbar")?.let { json -> Json.decodeFromString<List<String>>(json) }.orEmpty())
+        }
+    }
 
     fun replace(book: Book) = runInTransaction {
         book.validate()
         with(journal()) {
             clear()
             resetHistory()
+            clearTerminal()
+            write(TerminalRecord("aliases",Json.encodeToString(book.aliases)))
+            write(TerminalRecord("rules",Json.encodeToString(book.rules)))
+            if(book.toolbar.isNotEmpty()) write(TerminalRecord("toolbar",Json.encodeToString(book.toolbar)))
             save(book.settings)
             book.entries.forEach { put(it) }
         }
     }
 
-    fun modify(old: Entry?, new: Entry?) = runInTransaction {
+    fun modify(old: Entry?, new: Entry?) = batch(listOfNotNull(old), listOfNotNull(new))
+
+    fun batch(before:List<Entry>, after:List<Entry>) = runInTransaction {
         val dao = journal()
-        val book = requireNotNull(load())
-        checkInput(book.entries.find { it.id == (old ?: new)?.id } == old, "資料已變更，請重新查詢")
+        val existing = dao.rows().associateBy { it.id }
+        checkInput(before.all { existing[it.id] == it } &&
+            after.all { it.id !in existing || it.id in before.map(Entry::id) }, "資料已變更，請重新查詢")
+        if(after.isNotEmpty()) {
+            val learned = requireNotNull(load()).rules.toMutableMap()
+            after.forEach { learned[(if(it.income) "+" else "-")+it.item]=it.category }
+            dao.write(TerminalRecord("rules",Json.encodeToString(learned)))
+        }
         dao.forgetRedo()
-        applyEntry(dao, old, new)
-        dao.record(Change(old?.let { Json.encodeToString(it) }, new?.let { Json.encodeToString(it) }))
+        applyRows(dao,before,after)
+        dao.record(Change(Json.encodeToString(before),Json.encodeToString(after)))
         dao.trim()
     }
 
-    private fun applyEntry(dao: Journal, from: Entry?, to: Entry?) {
-        if (to == null) dao.remove(requireNotNull(from).id) else dao.put(to)
+    private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>) {
+        before.forEach { dao.remove(it.id) }
+        after.forEach { dao.put(it) }
         requireNotNull(load()).validate()
+    }
+
+    // Version 1 used a single JSON object or null per side.
+    private fun decode(raw:String?):List<Entry> = when {
+        raw == null -> emptyList()
+        raw.startsWith("[") -> Json.decodeFromString(raw)
+        else -> listOf(Json.decodeFromString<Entry>(raw))
     }
 
     fun travel(redo: Boolean) = runInTransaction {
         val dao = journal()
         val change = requireNotNull(if (redo) dao.redo() else dao.undo()) { "沒有可執行的操作" }
-        val before = change.previous?.let { Json.decodeFromString<Entry>(it) }
-        val after = change.current?.let { Json.decodeFromString<Entry>(it) }
-        if (redo) applyEntry(dao, before, after) else applyEntry(dao, after, before)
+        val before = decode(change.previous)
+        val after = decode(change.current)
+        if (redo) applyRows(dao, before, after) else applyRows(dao, after, before)
         dao.update(change.copy(undone = !redo))
     }
 }
@@ -116,6 +155,7 @@ fun openLedger(context: Context): LedgerDb {
         bytes
     }
     return Room.databaseBuilder(context.applicationContext, LedgerDb::class.java, name)
+        .addMigrations(upgrade1To2)
         .openHelperFactory(SupportOpenHelperFactory(pass)).build()
 }
 

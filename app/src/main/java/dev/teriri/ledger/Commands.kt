@@ -1,0 +1,137 @@
+package dev.teriri.ledger
+
+import java.time.*
+import java.time.temporal.TemporalAdjusters
+import kotlinx.serialization.Serializable
+
+val commands = listOf("home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
+    "add","edit","cp","rm","undo","redo","budget","backup","restore","version","help","history",
+    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about")
+val reserved = commands + listOf("stat","sub","refund","rule","export","import","startup","lock")
+fun validAlias(name:String, body:String) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
+    name !in reserved && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
+
+fun expand(raw:String, aliases:Map<String,String>):String {
+    var result=raw.trim()
+    val visited=mutableSetOf<String>()
+    while (true) {
+        val word=result.substringBefore(' ')
+        val expansion=aliases[word] ?: return result
+        checkInput(visited.add(word) && visited.size<=10,"別名形成循環或超過 10 層")
+        result=expansion+result.removePrefix(word)
+    }
+}
+
+@Serializable
+data class Session(val date:String="", val history:List<String> = emptyList(),
+    val lines:List<String> = emptyList(), val previous:List<String> = emptyList(), val filter:String="ls", val visible:Boolean=true)
+
+private fun sunday(day:LocalDate) = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+
+private fun dateOf(word:String, day:LocalDate):LocalDate? {
+    val num=word.filter(Char::isDigit).toIntOrNull()
+    val parts=word.split('/','-')
+    return when {
+        word=="今天" -> day
+        word=="昨天" -> day.minusDays(1)
+        word=="前天" -> day.minusDays(2)
+        word.matches(Regex("""\d{1,4}天前""")) -> day.minusDays(num!!.toLong())
+        word.matches(Regex("""[上本]週[日天一二三四五六]""")) ->
+            sunday(day).minusWeeks(if(word.startsWith("上")) 1 else 0)
+                .plusDays("日一二三四五六".indexOf(word.last()).coerceAtLeast(0).toLong())
+        word.matches(Regex("""上個?月\d{1,2}[日號]""")) -> day.minusMonths(1).withDayOfMonth(num!!)
+        word.matches(Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")) ->
+            LocalDate.of(parts[0].toInt(),parts[1].toInt(),parts[2].toInt())
+        word.matches(Regex("""\d{1,2}/\d{1,2}""")) -> LocalDate.of(day.year,parts[0].toInt(),parts[1].toInt())
+        word in listOf("上個月","上月","上週","明天","後天","下週") -> throw IllegalArgumentException("請指定明確的過去日期")
+        else -> null
+    }
+}
+
+fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
+    var text=raw.removePrefix("add ").trim()
+    val options=Regex("""\s+-(c|d)\s+(\S+)""")
+    var explicit:String?=null
+    var cat=""
+    text=options.replace(text.substringBefore("//")) {
+        if(it.groupValues[1]=="d") explicit=it.groupValues[2] else cat=" @"+it.groupValues[2]
+        ""
+    }.trim()+cat+if("//" in text) " //"+text.substringAfter("//") else ""
+    val token=text.substringBefore(' ')
+    // A leading fraction followed by just an item is an expression, not a date.
+    val fraction=token.matches(Regex("""\d{1,2}/\d{1,2}""")) &&
+        text.substringAfter(' ',"").none(Char::isDigit)
+    val date=when {
+        explicit!=null -> requireNotNull(dateOf(explicit!!,today)) { "日期格式錯誤" }
+        fraction -> null
+        else -> dateOf(token,today)
+    }
+    if (date!=null && explicit==null) text=text.removePrefix(token).trim()
+    val clock=text.substringBefore(' ')
+    val time=if(clock.matches(Regex("""\d{1,2}:\d{2}"""))) {
+        text=text.removePrefix(clock).trim()
+        LocalTime.of(clock.substringBefore(':').toInt(),clock.substringAfter(':').toInt())
+    } else LocalTime.now()
+    val day=date ?: today
+    checkInput(!day.isAfter(today),"未來交易尚未開放")
+    val row=parseEntry(text,book)
+    return row.copy(time=day.atTime(time).toString(),date=day.toString())
+}
+
+fun query(rows:List<Entry>, cmd:String, today:LocalDate):List<Entry> {
+    val args=cmd.split(Regex("""\s+""")).drop(1)
+    if(cmd.startsWith("find ")) {
+        val month=args.lastOrNull()=="-m"
+        val key=(if(month) args.dropLast(1) else args).joinToString(" ")
+        checkInput(key.isNotBlank(),"請輸入搜尋字詞")
+        return rows.filter { (it.item+" "+it.note+" "+it.category).contains(key,true) &&
+            (!month || it.date.startsWith(YearMonth.from(today).toString())) }
+    }
+    val cat=args.find { it.startsWith('@') }?.drop(1)
+    val sign=args.find { it=="+" || it=="-" }
+    val ranges=args.filterNot { it.startsWith('@') || it=="+" || it=="-" }
+    checkInput(ranges.size<=1,"一次只可查詢一個日期區間")
+    val period=ranges.firstOrNull() ?: "today"
+    fun exact(s:String)=requireNotNull(dateOf(s,today)) { "日期格式錯誤" }
+    val span=when {
+        period=="today" -> today..today
+        period=="y" -> today.minusDays(1)..today.minusDays(1)
+        period=="w" -> sunday(today)..today
+        period=="m" -> today.withDayOfMonth(1)..today
+        period=="year" -> today.withDayOfYear(1)..today
+        period.matches(Regex("""[1-9]\d{0,3}d""")) -> today.minusDays(period.dropLast(1).toLong()-1)..today
+        period.matches(Regex("""\d{4}/\d{1,2}""")) -> YearMonth.of(period.take(4).toInt(),period.drop(5).toInt()).run { atDay(1)..atEndOfMonth() }
+        '~' in period -> exact(period.substringBefore('~'))..exact(period.substringAfter('~'))
+        else -> exact(period).let { it..it }
+    }
+    checkInput(!span.isEmpty(),"日期區間順序錯誤")
+    return rows.filter { LocalDate.parse(it.date) in span && (cat==null || it.category==cat) &&
+        (sign==null || it.income==(sign=="+")) }
+}
+
+fun eligibleReplay(cmd:String) = cmd.startsWith("=") || cmd.substringBefore(' ') in
+    setOf("ls","find","help","overview","version","asset","cat","about") || cmd=="alias"
+
+fun selectedRows(arg:String, rows:List<Entry>):List<Entry> {
+    fun index(s:String)=requireNotNull(s.toIntOrNull()?.takeIf { it in 1..rows.size }) { "請指定清單中的有效編號" }
+    return arg.split(Regex("""\s+""")).flatMap {
+        val first=index(it.substringBefore('~'))
+        val last=index(it.substringAfter('~'))
+        checkInput(last>=first && last-first<100,"每次最多 100 筆，請檢查範圍")
+        rows.subList(first-1,last)
+    }.distinctBy { it.id }.also { checkInput(it.size<=100,"每次最多 100 筆") }
+}
+
+val helpText="""早餐 50 · +45000 薪水 · 飲料 65*2
+昨天 18:30 午餐 100 @餐飲 //備註
+早餐 50;午餐 120 · = 1250/4+30
+ls today / y / w / m / year / 7d
+ls 12/01~12/15 · ls m @餐飲
+find 咖啡 -m · asset 資產 · cat 分類
+edit 1 編輯 · rm 1~3 刪除 · cp 1 複製
+undo 復原 · redo 重做 · budget 預算
+alias cf 咖啡 65 · unalias cf
+rule ls · rule add 麥當勞 餐飲 · rule rm 麥當勞
+history 歷史 · history clear 清除輸入紀錄
+backup 備份 · restore 還原
+home 首頁 · clear 清空畫面 · config 快捷列"""

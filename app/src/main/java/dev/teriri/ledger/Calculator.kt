@@ -47,10 +47,16 @@ class Calculator(raw: String) {
         }
         return a
     }
-    fun amount(): Long {
+    private fun evaluate(): Fraction {
+        pos = 0
         checkInput(s.length in 1..128, "算式長度不符")
         val value = parse(0)
         checkInput(peek() == '#' && pos == s.length, "算式有誤")
+        return value
+    }
+    fun display(): String = evaluate().run { n.divide(d, 12, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString() }
+    fun amount(): Long {
+        val value = evaluate()
         val rounded = value.n.divide(value.d, 0, RoundingMode.CEILING)
         checkInput(rounded.signum() > 0 && rounded <= MAX_AMOUNT.toBigDecimal(), "金額須為正數且不超過 12 位")
         return rounded.longValueExact()
@@ -66,7 +72,7 @@ fun parseEntry(input: String, book: Book, old: Entry? = null): Entry {
         !body.startsWith("=") && !body.startsWith("昨天") && !body.startsWith("明天") &&
         !body.startsWith("前天") && !body.startsWith("上週") &&
         !Regex("""^\d{1,2}[/\-]\d{1,2}\s+.*\s+\d""").containsMatchIn(body),
-        "本版只支援今日單筆記帳")
+        "請檢查日期或使用分號分隔交易")
     val chars = """[+\-0-9.*/×÷()（）\s]"""
     val fields = Regex("^($chars+)([^+\\-0-9.*/×÷()（）\\s].*)$").matchEntire(body)
     val suffix = Regex("^(.+?)\\s+($chars+)$").matchEntire(body)

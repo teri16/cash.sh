@@ -6,6 +6,9 @@ import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.DateTimeException
 import java.time.LocalDate
 import java.text.NumberFormat
 import java.util.Locale
@@ -28,16 +31,46 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var panel by mutableStateOf("")
     var draft by mutableStateOf<Entry?>(null)
     var restore by mutableStateOf<Book?>(null)
-    var month by mutableStateOf(false)
+    var previousLines by mutableStateOf(listOf<String>())
+    var filter by mutableStateOf("ls")
+    var history by mutableStateOf(listOf<String>())
+    private var cursor = -1
+    var batchLines by mutableStateOf(listOf<String>())
+    var toDelete by mutableStateOf(listOf<Entry>())
+    var shortcuts by mutableStateOf(defaultKeys)
+    private val writes = kotlinx.coroutines.channels.Channel<Session>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    fun persist() {
+        if (ready) writes.trySend(Session(day.toString(),history,messages,previousLines,filter,visible))
+    }
+    fun navigate(step:Int) {
+        cursor=(cursor+step).coerceIn(-1,history.lastIndex)
+        input=history.getOrNull(cursor).orEmpty()
+    }
+    fun replay(raw:String) {
+        val expanded=runCatching { expand(raw,book!!.aliases) }.getOrDefault("")
+        if(eligibleReplay(expanded)) submit(raw) else input=raw
+    }
+    fun toolbar(keys:List<String>) {
+        run {
+            db.journal().write(TerminalRecord("toolbar",Json.encodeToString(keys)))
+            "✓ 已更新快捷列"
+        }
+    }
     var day by mutableStateOf(LocalDate.now())
     var visible by mutableStateOf(true)
     var messages by mutableStateOf(listOf<String>())
     private var old: Entry? = null
-    val rows get() = book?.entries.orEmpty().filter {
-        if (month) it.date.startsWith(day.toString().take(7)) else it.date == day.toString()
-    }
-
+    val rows get() = query(book?.entries.orEmpty(),filter,day)
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            for (snapshot in writes) {
+                try {
+                    db.journal().write(TerminalRecord("session",Json.encodeToString(snapshot)))
+                } catch (_:Exception) {
+                    withContext(Dispatchers.Main) { error="歷史紀錄儲存失敗" }
+                }
+            }
+        }
         run("無法開啟加密帳本，請勿清除應用程式資料") { db.load()?.validate(); null }
         viewModelScope.launch {
             while (true) {
@@ -56,15 +89,29 @@ class CashModel(app: Application): AndroidViewModel(app) {
         error = ""
         viewModelScope.launch {
             try {
-                val (notice, next) = withContext(Dispatchers.IO) {
+                val first = !ready
+                val (notice, next, saved) = withContext(Dispatchers.IO) {
                     val result = action()
-                    result to db.load()
+                    val session = if(first) db.journal().read("session")?.let { Json.decodeFromString<Session>(it) } else null
+                    val keys = db.journal().read("toolbar")?.let { Json.decodeFromString<List<String>>(it) } ?: defaultKeys
+                    Triple(result, db.load(), session to keys)
                 }
                 book = next
+                shortcuts=saved.second
+                saved.first?.let { state ->
+                    history=state.history.take(100)
+                    if (state.date==day.toString()) {
+                        visible=state.visible
+                        messages=state.lines.takeLast(200)
+                        previousLines=state.previous.takeLast(200-messages.size)
+                        filter=state.filter
+                    }
+                }
                 ready = true
                 if (notice != null) {
                     input = ""
                     panel = ""
+                    if(notice.startsWith("✓ 已還原")) { history=emptyList(); home() }
                     log(notice)
                 }
             } catch (e: Exception) {
@@ -74,8 +121,12 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
     }
 
-    fun log(line: String) { messages = (messages + line.lines()).takeLast(200) }
-    fun home() { messages = emptyList(); visible = true; month = false }
+    fun log(line: String) {
+        messages = (messages + line.lines()).takeLast(200)
+        previousLines=previousLines.takeLast(200-messages.size)
+        persist()
+    }
+    fun home() { previousLines=emptyList(); messages = emptyList(); visible = true; filter = "ls"; persist() }
     fun setup(settings: Settings) = run {
         check(db.load() == null)
         db.replace(Book(settings))
@@ -106,74 +157,145 @@ class CashModel(app: Application): AndroidViewModel(app) {
         "✓ 已刪除 " + e.item + " · undo 可復原"
     }
 
-    fun submit(raw: String = input) {
-        val current = book ?: return
-        if (busy) return
-        val cmd = raw.trim()
-        error = ""
+    fun parseBatch(line:String):Entry {
+        val entry=datedEntry(expand(line.trim(),book!!.aliases),book!!,day)
+        checkInput(entry.item.isNotBlank(),"缺少品項")
+        checkInput(entry.category.isNotBlank(),"請加上 @分類")
+        return entry
+    }
+
+    fun confirmBatch() {
+        val items=batchLines.map { parseBatch(it) }
+        run {
+            db.batch(emptyList(),items)
+            "✓ 已新增 ${items.size} 筆 · 合計 ${items.sumOf { it.delta }.money()}"
+        }
+    }
+
+    fun confirmDelete() {
+        val list=toDelete
+        run {
+            db.batch(list,emptyList())
+            "✓ 已刪除 ${list.size} 筆 · undo 可整批復原"
+        }
+    }
+
+    private fun aliases(map:Map<String,String>) {
+        checkInput(map.size<=100,"別名最多 100 個")
+        map.keys.forEach { expand(it,map) }
+        run {
+            db.journal().write(TerminalRecord("aliases",Json.encodeToString(map)))
+            "✓ 已更新別名"
+        }
+    }
+
+    fun submit(raw:String=input) {
+        val current=book ?: return
+        if (busy || raw.isBlank()) return
+        val entered=raw.trim()
+        error=""
         try {
-            val arg = cmd.substringAfter(' ', "")
-            val verb = cmd.substringBefore(' ')
-            if (verb in setOf("rm","edit","cp")) checkInput(visible && arg.isNotBlank(), "請先執行 ls，再指定交易編號")
-            if (verb == "cp") checkInput(arg.all { it.isDigit() }, "請輸入 cp 編號")
-            if (verb in setOf("budget","asset","sub","stat","find","ls","refund","config","alias","cat","history","backup","restore","undo","redo","help","clear","version","home","overview") && arg.isNotEmpty()) {
-                checkInput(cmd == "ls m" || cmd == "ls today", "此版本尚未支援這個指令參數")
+            if (entered=="!!" || entered.matches(Regex("![0-9]+"))) {
+                val n=if(entered=="!!") 1 else entered.drop(1).toIntOrNull() ?: 0
+                replay(requireNotNull(history.getOrNull(n-1)) { "找不到歷史指令" })
+                return
             }
-            val index = arg.substringBefore(' ').toIntOrNull()
-            fun selected() = requireNotNull(index?.let { rows.getOrNull(it-1) }) { "請指定目前清單的編號" }
-            when (cmd) {
-                "" -> return
-                "home","overview" -> home()
-                "ls","ls today","ls m" -> { home(); month = cmd == "ls m" }
-                "clear" -> { visible = false; messages = emptyList() }
-                "version" -> log("cash.sh  0.1.0 · TWD")
-                "help" -> log("""❯ help
-早餐 50 · +45000 薪水 · 飲料 65*2
-午餐 100 @餐飲 //備註
-ls 今日 · ls m 本月 · home 總覽
-edit 1 編輯 · rm 1 刪除 · cp 1 複製
-undo 復原 · redo 重做 · budget 預算
-backup 備份 · restore 還原 · clear 清空""")
-                "backup" -> panel = "本地備份"
-                "restore" -> panel = "還原備份"
-                "budget" -> panel = "每月預算"
-                "undo","redo" -> run {
-                    db.travel(cmd == "redo")
-                    if (cmd == "undo") "✓ 已復原" else "✓ 已重做"
+            val cmd=expand(entered,current.aliases)
+            val verb=cmd.substringBefore(' ')
+            val arg=cmd.substringAfter(' ',"").trim()
+            if(verb!="history") history=(listOf(entered)+history).take(100)
+            cursor=-1
+            if(verb!="history" && verb!="ls" && verb!="find" && cmd!="clear" && cmd!="cls") log("❯ "+entered)
+            if(verb in listOf("edit","rm","cp")) checkInput(visible,"請先查詢交易")
+            when {
+                cmd=="home" || cmd=="overview" -> home()
+                verb=="ls" || verb=="find" -> {
+                    checkInput(cmd!="find","請輸入搜尋字詞")
+                    query(current.entries,cmd,day)
+                    val prior=if(visible) listOf("❯ "+filter)+rows.takeLast(100).map { it.date+"  "+it.line() } else emptyList()
+                    previousLines=(previousLines+prior+messages).takeLast(200)
+                    messages=emptyList()
+                    filter=cmd
+                    visible=true
+                    persist()
                 }
-                else -> {
-                    if (cmd.startsWith("rm ")) {
-                        checkInput(index != null && arg == index.toString().padStart(arg.length, '0'), "每次請刪除一筆")
-                        delete(selected())
-                    } else if (cmd.startsWith("edit ") || cmd.startsWith("cp ")) {
-                        val row = selected()
-                        if (cmd.startsWith("cp ")) {
-                            old = null
-                            save(row.copy(id=java.util.UUID.randomUUID().toString(),
-                                time=java.time.LocalDateTime.now().toString(), date=day.toString()))
-                        } else if (' ' in arg) {
-                            old = row
-                            val value = arg.substringAfter(' ').trim()
-                            val changed = when {
-                                value.startsWith("@") -> row.copy(category=value.drop(1))
-                                value.none { it.isDigit() } -> row.copy(item=value)
-                                else -> parseEntry(value,current,row)
-                            }
-                            edit(changed)
-                            old = row
-                        } else edit(row)
-                    } else {
-                        old = null
-                        val row = parseEntry(cmd, current)
-                        if (row.item.isBlank() || row.category.isBlank()) {
-                            draft = row
-                            panel = "新增交易"
-                        } else save(row)
+                cmd=="clear" || cmd=="cls" -> { previousLines=emptyList(); messages=emptyList(); visible=false; persist() }
+                cmd=="version" || cmd=="about" -> log("cash.sh  0.2.0 · TWD")
+                verb=="help" -> log(helpText)
+                cmd=="asset" -> log("總資產  "+current.assets.money())
+                cmd=="cat" -> log((expenseCategories+incomeCategories+current.entries.map { it.category }).distinct().joinToString(" · "))
+                cmd=="backup" -> panel="本地備份"
+                cmd=="restore" -> panel="還原備份"
+                cmd=="budget" -> panel="每月預算"
+                cmd=="config" -> panel="快捷列"
+                cmd=="history clear" -> { history=emptyList(); persist() }
+                verb=="history" -> { input=arg; panel="指令歷史"; return }
+                cmd=="rule" || cmd=="rule ls" -> log(current.rules.entries.joinToString("\n") { it.key+" → "+it.value }.ifBlank { "尚未學習分類" })
+                verb=="rule" -> {
+                    val parts=arg.split(' ')
+                    checkInput((parts.size==3 && parts[0]=="add") || (parts.size==2 && parts[0]=="rm"),"格式：rule add 品項 分類 或 rule rm 品項")
+                    val key=if(parts[1].startsWith("+")) parts[1] else "-"+parts[1]
+                    val rules=if(parts[0]=="add") current.rules+(key to parts[2]) else current.rules-key
+                    current.copy(rules=rules).validate()
+                    run {
+                        db.journal().write(TerminalRecord("rules",Json.encodeToString(rules)))
+                        "✓ 已更新分類規則"
                     }
                 }
+                cmd=="alias" -> log(current.aliases.entries.joinToString("\n") { it.key+" → "+it.value }.ifBlank { "尚未設定別名" })
+                verb=="alias" -> {
+                    val name=arg.substringBefore(' ')
+                    val body=arg.substringAfter(' ',"").trim()
+                    checkInput(validAlias(name,body),"格式：alias cf 咖啡 65，名稱不可與指令相同")
+                    aliases(current.aliases+(name to body))
+                }
+                verb=="unalias" -> { checkInput(arg in current.aliases,"找不到別名"); aliases(current.aliases-arg) }
+                cmd.startsWith("=") -> log("= "+Calculator(cmd.drop(1)).display())
+                cmd=="undo" || cmd=="redo" -> run {
+                    db.travel(cmd=="redo")
+                    if(cmd=="undo") "✓ 已復原" else "✓ 已重做"
+                }
+                verb=="rm" -> {
+                    val list=selectedRows(arg,rows)
+                    if(list.size==1) delete(list.single()) else { toDelete=list; panel="確認刪除多筆" }
+                }
+                verb=="edit" || verb=="cp" -> {
+                    val n=arg.substringBefore(' ').toIntOrNull() ?: 0
+                    val row=requireNotNull(rows.getOrNull(n-1)) { "請指定目前清單的編號" }
+                    if(verb=="cp") {
+                        checkInput(' ' !in arg,"請輸入 cp 編號")
+                        old=null
+                        save(row.copy(id=java.util.UUID.randomUUID().toString(), time=java.time.LocalDateTime.now().toString(),date=day.toString()))
+                    } else {
+                        val value=arg.substringAfter(' ',"").trim()
+                        edit(when {
+                            value.isBlank() -> row
+                            value.startsWith("@") -> row.copy(category=value.drop(1))
+                            value.none { it.isDigit() } -> row.copy(item=value)
+                            else -> parseEntry(value,current,row)
+                        })
+                        old=row
+                    }
+                }
+                verb in reserved && verb!="add" -> error="指令參數有誤或功能尚未開放"
+                ';' in cmd || '；' in cmd -> {
+                    val parts=cmd.split(';','；').map { it.trim() }
+                    checkInput(parts.size<=30,"一次最多 30 筆")
+                    batchLines=parts
+                    panel="批次記帳"
+                }
+                else -> {
+                    old=null
+                    val row=datedEntry(cmd,current,day)
+                    if(row.item.isBlank() || row.category.isBlank()) {
+                        draft=row
+                        panel="新增交易"
+                    } else save(row)
+                }
             }
-            if (!busy) input = ""
-        } catch (e: IllegalArgumentException) { error = e.message ?: "請檢查輸入" }
+            if(!busy && error.isBlank()) input=""
+        } catch (e:IllegalArgumentException) { error=e.message ?: "請檢查輸入" }
+        catch (_:DateTimeException) { error="日期或時間無效" }
     }
 
     fun budget(value: Long?) = run {

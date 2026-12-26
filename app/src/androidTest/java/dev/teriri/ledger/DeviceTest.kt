@@ -24,8 +24,25 @@ class DeviceTest {
         }
         waitText("3,000")
         screen.onNode(hasSetTextAction()).performTextInput("午餐 1000/3")
-        screen.onNodeWithText("送出").performClick()
+        screen.onNodeWithText("Enter").performClick()
         waitText("2,666")
+        fun send(cmd:String) {
+            screen.onNode(hasSetTextAction()).performTextReplacement(cmd)
+            screen.onNodeWithText("Enter").performClick()
+        }
+        send("alias cf 咖啡 65")
+        waitText("已更新別名")
+        send("cf")
+        waitText("2,601")
+        send("昨天 早餐 50;午餐 120")
+        screen.onNodeWithText("Confirm · 2").performScrollTo().performClick()
+        waitText("2,431")
+        send("undo")
+        waitText("2,601")
+        send("undo")
+        waitText("2,666")
+        send("= 1250/4+30")
+        waitText("342.5")
         val file = context.getDatabasePath("cash.db")
         assertFalse(file.inputStream().use { String(ByteArray(16).also { buf -> it.read(buf) }) }.startsWith("SQLite format"))
         val backup = openLedger(context).use { db ->

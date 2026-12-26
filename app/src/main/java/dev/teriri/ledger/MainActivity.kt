@@ -81,11 +81,11 @@ fun CashScreen(vm: CashModel) {
 @Composable
 fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val summary = remember(book,vm.day) { book.summary(vm.day) }
-    val rows = remember(book,vm.day,vm.month) { vm.rows }
+    val rows = remember(book,vm.day,vm.filter) { vm.rows }
     val scroll = rememberLazyListState()
-    LaunchedEffect(vm.messages,vm.visible,vm.month,rows.size) {
-        if (vm.messages.isEmpty()) scroll.scrollToItem(0)
-        else scroll.scrollToItem((if(vm.visible) rows.size+2 else 0)+vm.messages.lastIndex)
+    LaunchedEffect(vm.previousLines,vm.messages,vm.visible,vm.filter,rows.size) {
+        if (vm.messages.isEmpty()) scroll.scrollToItem(vm.previousLines.size)
+        else scroll.scrollToItem(vm.previousLines.size+(if(vm.visible) rows.size+2 else 0)+vm.messages.lastIndex)
     }
     Row(Modifier.fillMaxWidth().clickable { vm.submit("ls") },verticalAlignment=Alignment.CenterVertically) {
         Text("今日支出",Modifier.weight(1f),style=mono,fontSize=23.sp,fontWeight=FontWeight.Bold)
@@ -94,6 +94,12 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     }
     Rule()
     LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=scroll) {
+        items(vm.previousLines) { line ->
+            val cmd=line.startsWith("❯ ")
+            Label(line, if(cmd) blue else muted,14,Modifier.fillMaxWidth().clickable(enabled=cmd && !vm.busy) {
+                vm.replay(line.drop(2))
+            })
+        }
         if (vm.visible) {
             item {
                 Label("❯ overview",blue)
@@ -122,14 +128,14 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Label(if(vm.month) "❯ ls m" else "❯ ls today",blue)
+                Label("❯ "+if(vm.filter=="ls") "ls today" else vm.filter,blue)
                 if (rows.isEmpty()) Label("尚無交易 · 輸入 早餐 50 開始記帳",muted,14)
             }
             itemsIndexed(rows,key={ _,e -> e.id }) { i,e ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.edit(e) }
                     .padding(vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
                     Label((i+1).toString().padStart(2,'0')+" ",muted,13)
-                    Label(if(vm.month) e.date.substring(5) else e.time.substring(11,16), ink,13)
+                    Label(if(vm.filter!="ls" && vm.filter!="ls today") e.date.substring(2).replace("-","/") else e.time.substring(11,16), ink,13)
                     Text("  "+e.item,Modifier.weight(1f),style=mono,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(e.category,Modifier.widthIn(max=70.dp),color=muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Label((if(e.income) "  +" else "  −")+e.amount.money(),if(e.income) mint else coral,14)
@@ -137,19 +143,19 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             }
             item { PairLine("共 ${rows.size} 筆","合計 "+rows.sumOf { it.delta }.money(),muted) }
         }
-        items(vm.messages) { Label(it, mint,14,Modifier.padding(top=6.dp)) }
+        items(vm.messages) { line ->
+            val cmd=line.startsWith("❯ ")
+            Label(line, if(cmd) blue else mint,14,Modifier.fillMaxWidth().clickable(enabled=cmd && !vm.busy) {
+                vm.replay(line.drop(2))
+            }.padding(top=6.dp))
+        }
     }
     if(vm.error.isNotBlank()) Label(vm.error,coral,14)
     Rule()
-    Row(Modifier.horizontalScroll(rememberScrollState())) {
-        listOf("首頁" to "home","明細" to "ls","本月" to "ls m","預算" to "budget",
-            "復原" to "undo","重做" to "redo","備份" to "backup","還原" to "restore","說明" to "help").forEach { (title,cmd) ->
-            Label(title,blue,14,Modifier.clickable(enabled = !vm.busy) { vm.submit(cmd) }.padding(horizontal=9.dp,vertical=9.dp))
-        }
-    }
+    Toolbar(vm,book)
     Row(verticalAlignment=Alignment.CenterVertically) {
         Label("❯ ",mint,21)
-        BasicTextField(vm.input, { vm.input=it.take(400); vm.error="" },enabled=!vm.busy,
+        BasicTextField(vm.input, { vm.input=it.take(1200); vm.error="" },enabled=!vm.busy,
             modifier=Modifier.weight(1f).padding(vertical=10.dp),singleLine=true,
             textStyle=mono,cursorBrush=SolidColor(mint),
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),
@@ -158,6 +164,6 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                 if(vm.input.isEmpty()) Label("品項 金額 · help",muted,14)
                 inner()
             })
-        TextButton(enabled=!vm.busy,onClick={ vm.submit() }) { Label("送出",mint) }
+        TextButton(enabled=!vm.busy,onClick={ vm.submit() }) { Label("Enter",mint) }
     }
 }
