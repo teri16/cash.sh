@@ -108,7 +108,7 @@ abstract class LedgerDb: RoomDatabase() {
             after.all { it.id !in existing || it.id in replaced }, "資料已變更，請重新查詢")
         if(after.isNotEmpty()) {
             val learned = current.rules.toMutableMap()
-            after.forEach { learned[(if(it.income) "+" else "-")+it.item]=it.category }
+            after.filter { it.memo.length in 1..64 }.forEach { learned[(if(it.income) "+" else "-")+it.memo]=it.category }
             dao.write(TerminalRecord("rules",Json.encodeToString(learned)))
         }
         dao.forgetRedo()

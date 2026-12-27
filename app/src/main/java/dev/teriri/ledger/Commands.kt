@@ -4,10 +4,10 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 import kotlinx.serialization.Serializable
 
-val commands = listOf("set","drive","backup drive","android","zero","privacy","backup auto","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
-    "add","edit","cp","rm","undo","redo","budget","backup","restore","version","help","history",
+val commands = listOf("set","android","zero","privacy","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
+    "add","edit","cp","rm","undo","redo","budget","version","help","history",
     "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","budget warn","cutoff","limit")
-val reserved = commands + listOf("stat","sub","refund","rule","export","import","startup","lock")
+val reserved = commands + legacyBackupKeys + listOf("stat","sub","refund","rule","export","import","startup","lock")
 fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
     (name !in reserved || existing && name in setOf("drive","set")) && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
 
@@ -75,7 +75,10 @@ fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
     val day=date ?: today
     checkInput(!day.isAfter(today),"未來交易尚未開放")
     val row=parseEntry(text,book)
-    return row.copy(time=day.atTime(time).toString(),date=day.toString())
+    val specified='@' in text.substringBefore("//")
+    val category=if(specified) row.category else book.confirmedCategory(row.memo,row.income)
+        ?: row.category.ifBlank { book.suggest(row.memo,row.income) }
+    return row.copy(time=day.atTime(time).toString(),date=day.toString(),category=category)
 }
 
 fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7):List<Entry> {
@@ -122,7 +125,7 @@ fun selectedRows(arg:String, rows:List<Entry>):List<Entry> {
     }.distinctBy { it.id }.also { checkInput(it.size<=100,"每次最多 100 筆") }
 }
 
-val helpText="""早餐 50 · +45000 薪水 · 飲料 65*2
+val helpText="""50 @餐飲 //早餐 · +45000 @薪資 · 飲料 65*2
 昨天 18:30 午餐 100 @餐飲 //備註
 早餐 50;午餐 120 · = 1250/4+30
 ls today / y / w / m / year / 7d
@@ -136,13 +139,12 @@ sub next / pay / skip / pause / resume / rm
 cutoff 04:00 · limit 5000 · budget warn 70 90 100
 stat d / w / m / q / year / 30d
 stat cat / top / compare / trend / asset
-stat @餐飲 --daily · export csv / txt / xlsx
+stat @餐飲 --daily · set → 報表匯出
 alias cf 咖啡 65 · unalias cf
 cat add - 美食 · cat mv - 餐飲 美食
 rule ls · rule add 麥當勞 餐飲 · rule rm 麥當勞
 history 歷史 · history clear 清除輸入紀錄
-drive 雲端備份與還原
-backup 備份 · backup auto 自動備份 · restore 還原
+set → 備份與資料 · 本機備份、Google Drive、還原
 privacy 安全鎖 · android 提醒與小工具 · zero 今日無消費
 home 首頁 · clear 清空畫面 · set 設定總覽 · config 外觀
 config theme AMOLED · config font 16 · config toolbar"""

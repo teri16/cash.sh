@@ -14,7 +14,7 @@ import java.text.NumberFormat
 import java.util.Locale
 
 fun Long.money() = NumberFormat.getIntegerInstance(Locale.US).format(this)
-fun Entry.line() = item + "  " + category + "  " + (if (income) "+" else "−") + amount.money()
+fun Entry.line() = category + (if(memo.isBlank()) "" else "  "+memo) + "  " + (if (income) "+" else "−") + amount.money()
 
 class CashModel(app: Application): AndroidViewModel(app) {
     private val database = lazy { openLedger(app) }
@@ -139,7 +139,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 book = next
                 val effective=next?.finance?.today() ?: LocalDate.now()
                 if(effective!=day) { day=effective; home() }
-                shortcuts=saved.second
+                shortcuts=activeKeys(saved.second)
                 saved.first?.let { state ->
                     history=state.history.take(100)
                     if (state.date==day.toString()) {
@@ -204,28 +204,28 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
         val previous = old
         run {
-            db.modify(previous, e)
+            db.modify(previous, e.asCategoryEntry())
             val saved=requireNotNull(db.load())
             val sum=saved.summary(day)
             val notice="✓ "+e.line()
             when(saved.finance.prefs.feedback) {
                 0 -> notice
                 1 -> notice+"\n今日支出 "+sum.today.money()
-                else -> notice+"\n"+e.date+" "+e.time.substring(11,16)+"  "+e.note+"\n今日支出 "+sum.today.money()+" · 總資產 "+sum.assets.money()
+                else -> notice+"\n"+e.date+" "+e.time.substring(11,16)+"\n今日支出 "+sum.today.money()+" · 總資產 "+sum.assets.money()
             }
         }
     }
 
     fun delete(e: Entry) = run {
         db.modify(e, null)
-        "✓ 已刪除 " + e.item + " · undo 可復原"
+        "✓ 已刪除 " + e.category + " · undo 可復原"
     }
 
     fun parseBatch(line:String):Entry {
-        val entry=datedEntry(expand(line.trim(),book!!.aliases),book!!,day)
-        checkInput(entry.item.isNotBlank(),"缺少品項")
-        checkInput(entry.category.isNotBlank(),"請加上 @分類")
-        return entry
+        val raw=expand(line.trim(),book!!.aliases)
+        val entry=datedEntry(raw,book!!,day)
+        checkInput(!book!!.needsCategory(entry,raw),"請確認分類，或加上 @分類")
+        return entry.asCategoryEntry()
     }
 
     fun confirmBatch() {
@@ -293,16 +293,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                     reportCommand=cmd
                     log(report.lines.joinToString("\n"))
                 }
-                verb=="export" -> {
-                    reportFormat=arg.substringBefore(' ').ifBlank { "csv" }
-                    checkInput(reportFormat in listOf("txt","csv","xlsx"),"export csv / xlsx / txt")
-                    if(" " in arg) {
-                        val scope="stat "+arg.substringAfter(' ')
-                        current.report(scope,day)
-                        reportCommand=scope
-                    }
-                    panel="匯出報表"
-                }
+                verb=="export" -> { settingsOpen=true; log("請從 set → 備份與資料 → 報表匯出 選擇格式") }
                 verb=="help" -> log(helpText)
 
                 cmd=="cat" -> log("支出 "+current.categories(false).joinToString(" · ")+"\n收入 "+current.categories(true).joinToString(" · "))
@@ -333,10 +324,10 @@ class CashModel(app: Application): AndroidViewModel(app) {
                     b.copy(finance=b.finance.copy(noSpend=if(date in days) days-date else days+date))
                 }
                 cmd=="privacy" -> panel="隱私"
-                cmd=="drive" || cmd=="backup drive" -> panel="Google Drive"
-                cmd=="backup auto" -> panel="自動備份"
-                cmd=="backup" -> panel="本地備份"
-                cmd=="restore" -> panel="還原備份"
+                verb in legacyBackupKeys -> {
+                    settingsOpen=true
+                    log("請從 set → 備份與資料 使用備份或還原")
+                }
 
                 cmd=="config toolbar" -> panel="快捷列"
                 cmd=="config" -> panel="系統設定"
@@ -347,7 +338,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 cmd=="rule" || cmd=="rule ls" -> log(current.rules.entries.joinToString("\n") { it.key+" → "+it.value }.ifBlank { "尚未學習分類" })
                 verb=="rule" -> {
                     val parts=arg.split(' ')
-                    checkInput((parts.size==3 && parts[0]=="add") || (parts.size==2 && parts[0]=="rm"),"格式：rule add 品項 分類 或 rule rm 品項")
+                    checkInput((parts.size==3 && parts[0]=="add") || (parts.size==2 && parts[0]=="rm"),"格式：rule add 備註 分類 或 rule rm 備註")
                     val key=if(parts[1].startsWith("+")) parts[1] else "-"+parts[1]
                     val rules=if(parts[0]=="add") current.rules+(key to parts[2]) else current.rules-key
                     current.copy(rules=rules).validate()
@@ -386,7 +377,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                         edit(when {
                             value.isBlank() -> row
                             value.startsWith("@") -> row.copy(category=value.drop(1))
-                            value.none { it.isDigit() } -> row.copy(item=value)
+                            value.none { it.isDigit() } -> row.copy(item="",note=value)
                             else -> parseEntry(value,current,row)
                         })
                         old=row
@@ -402,7 +393,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 else -> {
                     old=null
                     val row=datedEntry(cmd,current,day)
-                    if(row.item.isBlank() || row.category.isBlank()) {
+                    if(current.needsCategory(row,cmd)) {
                         draft=row
                         panel="新增交易"
                     } else save(row)

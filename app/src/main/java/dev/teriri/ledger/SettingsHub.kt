@@ -43,7 +43,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     val daily=store.getString("daily","").orEmpty().ifBlank { "關閉" }
     val links=listOf(
         SettingLink("介面與操作","外觀與字體","$theme · ${p.font} sp · 週${"一二三四五六日"[p.week-1]}起算","config","系統設定"),
-        SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷品項 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
+        SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷備註 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
         SettingLink("介面與操作","快捷列與按鍵順序","${vm.shortcuts.size} 個按鍵 · ${p.rows} 列","keys","快捷列"),
         SettingLink("帳本與預算","每月預算",b.budget(vm.day)?.money() ?: "未啟用","budget","每月預算"),
         SettingLink("帳本與預算","預算警告",f.thresholds.joinToString(" / ") { "$it%" },"warn","預算警告"),
@@ -80,7 +80,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
                     vm.error=""
                     when(link.target) {
                         "重設偏好" -> vm.submit("config reset")
-                        "匯出報表" -> vm.submit("export csv")
+                        "匯出報表" -> { vm.reportFormat="csv"; vm.panel="匯出報表" }
                         else -> vm.panel=link.target
                     }
                 }.padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -160,7 +160,7 @@ fun SettingForm(vm:CashModel,b:Book) {
                 Chips(entries.keys.sorted()) { value=it; second=entries[it].orEmpty() }
                 TextButton(onClick={removing=!removing}) { Text(if(removing) "改為新增或更新" else "改為移除") }
             }
-            Field(if(category) "分類名稱" else if(alias) "別名" else "品項",value){value=it}
+            Field(if(category) "分類名稱" else if(alias) "別名" else "備註",value){value=it}
             if(!removing) Field(if(category) "替代名稱（留白即新增）" else if(alias) "展開指令" else "分類",second){second=it}
         }
     }

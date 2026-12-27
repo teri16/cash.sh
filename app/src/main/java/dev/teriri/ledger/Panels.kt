@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
-    OutlinedTextField(text,{ update(if(number) it.filter(Char::isDigit).take(12) else it.take(256)) },
+    OutlinedTextField(text,{ update(if(number) it.filter(Char::isDigit).take(12) else it.take(if(title=="備註（選填）") 324 else 256)) },
         label={ Text(title) },singleLine=true,modifier=Modifier.fillMaxWidth(),
         keyboardOptions=KeyboardOptions(keyboardType=when {
             secret -> KeyboardType.Password
@@ -95,7 +95,7 @@ fun Panels(vm:CashModel) {
                     "系統設定" -> PreferencesPanel(vm)
                     "匯出報表" -> {
                         Label(vm.reportCommand+" · "+vm.book!!.report(vm.reportCommand,vm.day).rows.size+" 筆明細")
-                        Label("報表包含未加密的品項、金額及備註。請選擇可信任的儲存位置。",coral,14)
+                        Label("報表包含未加密的分類、金額及備註。請選擇可信任的儲存位置。",coral,14)
                         Row { listOf("csv","xlsx","txt").forEach { f ->
                             TextButton(onClick={vm.reportFormat=f}) { Text(f.uppercase()) }
                         } }
@@ -149,7 +149,7 @@ fun Panels(vm:CashModel) {
                         var again by remember { mutableStateOf("") }
                         if(vm.book!=null) TextButton(onClick={snapshotOn=!snapshotOn}) { Text("先保留本機快照："+if(snapshotOn) "開" else "關") }
                         if(snapshotOn) {
-                            Label("將取代上次快照，可從 backup auto 開啟。",muted,13)
+                            Label("將取代上次快照，可從設定的本機自動備份開啟。",muted,13)
                             Field("快照密碼（至少 8 字元）",key,secret=true){key=it}
                             Field("再次輸入",again,secret=true){again=it}
                         }
@@ -166,41 +166,31 @@ fun Panels(vm:CashModel) {
 
 @Composable
 fun Editor(vm:CashModel,entry:Entry) {
-    var item by remember { mutableStateOf(entry.item) }
     var income by remember { mutableStateOf(entry.income) }
     var amount by remember { mutableStateOf(entry.expression) }
     var cat by remember { mutableStateOf(entry.category) }
-    var note by remember { mutableStateOf(entry.note) }
+    var note by remember { mutableStateOf(entry.memo) }
     Row {
-        for (flag in listOf(false,true)) TextButton(onClick={income=flag; cat=vm.book!!.suggest(item,flag)}) {
+        for (flag in listOf(false,true)) TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
             Text((if(income==flag) "● " else "○ ")+(if(flag) "收入" else "支出"))
         }
     }
-    Field("品項",item) { item=it.take(64) }
-    if (entry.item.isEmpty()) {
-        val frequent = vm.book!!.entries.filter { it.income==income }.groupingBy {it.item}.eachCount()
-            .entries.sortedByDescending { it.value }.map { it.key }
-        val defaults = if(income) listOf("薪水","獎金") else listOf("早餐","午餐","晚餐","飲料","咖啡","加油")
-        val options=(frequent+defaults).distinct().take(vm.book!!.finance.prefs.quick)
-        Chips(options.mapIndexed { i,name -> "${i+1} $name" }) { item=it.substringAfter(' '); cat=vm.book!!.suggest(item,income) }
-        var number by remember(income) { mutableStateOf("") }
-        Field("快速選擇編號",number,true) { raw ->
-            number=raw
-            options.getOrNull((raw.toIntOrNull() ?: 0)-1)?.let { name ->
-                item=name
-                cat=vm.book!!.suggest(name,income)
-            }
-        }
-    }
     Field("金額或算式",amount) { amount=it.take(128) }
+    if(note.isNotBlank() && vm.book!!.confirmedCategory(note.trim(),income)==null)
+        Label("新備註，請確認分類",amber,14)
     Field("分類（可自訂）",cat) { cat=it.take(32) }
-    Chips(remember(vm.book,income) { vm.book!!.categories(income) }) { cat=it }
-    Field("備註",note) { note=it }
-    Button(enabled=!vm.busy && item.isNotBlank() && cat.isNotBlank(),onClick={
+    Chips(remember(vm.book,income) { vm.book!!.frequentCategories(income) }) { cat=it }
+    Field("備註（選填）",note) { note=it }
+    val notes=remember(vm.book,income,cat) { vm.book!!.frequentNotes(income,cat) }
+    if(notes.isNotEmpty()) Chips(notes) {
+        note=it
+        if(cat.isBlank()) cat=vm.book!!.suggest(it,income)
+    }
+    Button(enabled=!vm.busy && amount.isNotBlank() && cat.isNotBlank(),onClick={
         try {
             vm.error=""
-            vm.save(entry.copy(item=item.trim(),amount=Calculator(amount).amount(),income=income,
-                category=cat.trim(),expression=amount,note=note))
+            vm.save(entry.copy(item="",amount=Calculator(amount).amount(),income=income,
+                category=cat.trim(),expression=amount,note=note.trim()))
         } catch(e:IllegalArgumentException) { vm.error=e.message.orEmpty() }
     }) { Text("Save") }
     if(vm.panel=="編輯交易") TextButton(onClick={vm.delete(entry)},enabled=!vm.busy) { Label("Delete",coral) }

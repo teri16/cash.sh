@@ -148,6 +148,43 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     if(vm.day.toString() in book.finance.noSpend) Label("✓ 今日無消費",mint,13)
     if(summary.scheduled!=0L) PairLine("今日定期扣款",(-summary.scheduled).money(),coral)
     Rule()
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val height=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
+    val compact=WindowInsets.ime.getBottom(density)>0 || height<with(density) { 600.dp.roundToPx() }
+    if(compact) {
+        val budget=book.budget(vm.day)
+        val balance=budget?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
+        Label("資產 "+summary.assets.money()+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
+        Label("本月收支餘 "+summary.income.money()+"/"+summary.expense.money()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
+    } else {
+        PairLine("❯ overview",vm.day.format(DateTimeFormatter.ofPattern("yyyy年MM月"))+" · TWD",muted)
+        PairLine("總資產",summary.assets.money())
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
+            Label("本月收支餘 ",size=14)
+            Text(buildAnnotatedString {
+                withStyle(SpanStyle(color=mint)) { append("+" + summary.income.money()) }
+                append("/")
+                withStyle(SpanStyle(color=coral)) { append("−" + summary.expense.money()) }
+                append("/" + (summary.income - summary.expense).money())
+            },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
+        }
+        Column(Modifier.clickable { vm.submit("budget") }) {
+            val budget = book.budget(vm.day)
+            if (budget == null) PairLine("每月預算","未啟用 · 設定",blue)
+            else {
+                val usage = (summary.expense+reserved).toDouble()/budget
+                if(reserved>0) PairLine("定期預留",reserved.money(),muted)
+                val used = (usage * 16).toInt().coerceIn(0,16)
+                val tint = when { usage >= 1 -> coral; usage >= .7 -> amber; else -> mint }
+                PairLine("預算餘額",(budget-summary.expense-reserved).money(),tint)
+                Label("["+"#".repeat(used)+"-".repeat(16-used)+"] "+
+                    (if (usage > 1) "超支 " else "已使用 ") +
+                    String.format(Locale.TAIWAN,"%.1f%%",usage*100), tint,13)
+            }
+        }
+        if(next!=null) Label("下次扣款  "+next.date.toString().takeLast(5)+"  "+next.rule.text(),blue,14,Modifier.clickable { vm.submit("sub next") })
+    }
+    Rule()
     LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(prefs) {
         if(prefs.zoom) awaitEachGesture {
             awaitFirstDown(requireUnconsumed=false)
@@ -177,44 +214,16 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         }
         if (vm.visible) {
             item {
-                Label("❯ overview",blue)
-                PairLine(vm.day.format(DateTimeFormatter.ofPattern("yyyy年MM月")), "TWD",muted)
-                PairLine("總資產",summary.assets.money())
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                    Label("本月收支餘 ",size=14)
-                    Text(buildAnnotatedString {
-                        withStyle(SpanStyle(color=mint)) { append("+" + summary.income.money()) }
-                        append("/")
-                        withStyle(SpanStyle(color=coral)) { append("−" + summary.expense.money()) }
-                        append("/" + (summary.income - summary.expense).money())
-                    },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
-                }
-                Column(Modifier.clickable { vm.submit("budget") }) {
-                    val budget = book.budget(vm.day)
-                    if (budget == null) PairLine("每月預算","未啟用 · 設定",blue)
-                    else {
-                        val usage = (summary.expense+reserved).toDouble()/budget
-                        if(reserved>0) PairLine("定期預留",reserved.money(),muted)
-                        val used = (usage * 16).toInt().coerceIn(0,16)
-                        val tint = when { usage >= 1 -> coral; usage >= .7 -> amber; else -> mint }
-                        PairLine("預算餘額",(budget-summary.expense-reserved).money(),tint)
-                        Label("["+"#".repeat(used)+"-".repeat(16-used)+"] "+
-                            (if (usage > 1) "超支 " else "已使用 ") +
-                            String.format(Locale.TAIWAN,"%.1f%%",usage*100), tint,13)
-                    }
-                }
-                if(next!=null) Label("下次扣款  "+next.date.toString().takeLast(5)+"  "+next.rule.text(),blue,14,Modifier.clickable { vm.submit("sub next") })
-                Spacer(Modifier.height(16.dp))
                 Label("❯ "+if(vm.filter=="ls") "ls today" else vm.filter,blue)
-                if (rows.isEmpty()) Label("尚無交易 · 輸入 早餐 50 開始記帳",muted,14)
+                if (rows.isEmpty()) Label("尚無交易 · 輸入 50 @餐飲 開始記帳",muted,14)
             }
             itemsIndexed(rows,key={ _,e -> e.id }) { i,e ->
                 Row(Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.edit(e) }
                     .padding(vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
                     Label((i+1).toString().padStart(2,'0')+" ",muted,13)
                     Label(if(vm.filter!="ls" && vm.filter!="ls today") e.date.substring(2).replace("-","/") else e.time.substring(11,16), ink,13)
-                    Text("  "+(if(e.refundOf!=null) "退款 " else "")+e.item,Modifier.weight(1f),style=mono,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(e.category,Modifier.widthIn(max=70.dp),color=muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text("  "+(if(e.refundOf!=null) "退款 " else "")+e.category,Modifier.weight(1f),style=mono,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(e.memo,Modifier.widthIn(max=110.dp),color=muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Label((if(e.income) "  +" else "  −")+e.amount.money(),if(e.income) mint else coral,14)
                 }
             }
@@ -238,7 +247,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),
             keyboardActions=KeyboardActions(onSend={ vm.submit() }),
             decorationBox={ inner ->
-                if(vm.input.isEmpty()) Label("品項 金額 · help",muted,14)
+                if(vm.input.isEmpty()) Label("金額 @分類 //備註 · help",muted,14)
                 inner()
             })
         TextButton(enabled=!vm.busy,onClick={ vm.submit() }) { Label("Enter",mint) }

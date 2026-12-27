@@ -53,7 +53,7 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         checkInput(version == 1 && s.slot == 1 && s.currency == "TWD" &&
             s.opening in 0..MAX_AMOUNT && s.limit in 1..MAX_AMOUNT &&
             (s.budget == null || s.budget in 1..MAX_AMOUNT), "帳本設定無效")
-        checkInput(toolbar.size<=availableKeys.size && toolbar.all { it in availableKeys }, "快捷列設定無效")
+        checkInput(toolbar.size<=availableKeys.size+hiddenKeys.size && toolbar.all { it in availableKeys || it in hiddenKeys }, "快捷列設定無效")
         checkInput(rules.all { it.key.length in 2..65 && it.value.length in 1..32 }, "分類規則無效")
         UUID.fromString(s.ledgerId)
         checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value,existing=true) }, "別名無效")
@@ -63,8 +63,8 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
             LocalDateTime.parse(e.time)
             LocalDate.parse(e.date)
             checkInput(e.ledgerId == s.ledgerId && e.currency == s.currency &&
-                e.amount in 1..MAX_AMOUNT && e.item.isNotBlank() && e.item.length <= 64 &&
-                e.category.isNotBlank() && e.category.length <= 32 && e.note.length <= 256 &&
+                e.amount in 1..MAX_AMOUNT && e.item.length <= 64 &&
+                e.category.isNotBlank() && e.category.length <= 32 && e.note.length <= 324 &&
                 e.expression.length <= 128, "帳目格式或金額無效")
         }
         finance.validate()
@@ -97,13 +97,14 @@ private val known = mapOf("早餐" to "餐飲", "午餐" to "餐飲", "晚餐" t
     "加油" to "交通", "捷運" to "交通", "薪水" to "薪資")
 
 fun Book.suggest(item: String, income: Boolean): String {
-    val matches = entries.asReversed().asSequence().filter { it.income == income }
+    if(item.isBlank()) return ""
+    val matches = entries.asReversed().asSequence().filter { it.income == income && it.memo.isNotBlank() }
     val options = if (income) finance.prefs.incomeOptions else finance.prefs.categories
     val prefix=if(income) "+" else "-"
-    return rules[prefix+item] ?: matches.firstOrNull { it.item == item }?.category
+    return options.firstOrNull { it==item } ?: rules[prefix+item] ?: matches.firstOrNull { it.memo == item }?.category
         ?: known[item]?.takeIf { it in options }
         ?: rules.entries.filter { it.key.startsWith(prefix) && item.contains(it.key.drop(1)) }.maxByOrNull { it.key.length }?.value
-        ?: matches.firstOrNull { item.contains(it.item) }?.category
+        ?: matches.firstOrNull { item.contains(it.memo) }?.category
         ?: known.entries.firstOrNull { it.value in options && item.contains(it.key) }?.value.orEmpty()
 }
 
@@ -125,4 +126,34 @@ fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
         if(key.startsWith(if(income) "+" else "-") && value==from) to else value
     }
     return copy(entries=updated,rules=learned,finance=finance.copy(prefs=prefs,plans=plans)).also { it.validate() }
+}
+
+// Older records keep their original fields until the user edits them.
+val Entry.memo:String get()=listOf(item.takeUnless { it==category }.orEmpty(),note)
+    .filter(String::isNotBlank).distinct().joinToString(" · ")
+
+fun Entry.asCategoryEntry()=copy(item="",note=memo)
+
+fun Book.frequentCategories(income:Boolean):List<String> {
+    val counts=entries.filter { it.income==income && it.refundOf==null }.groupingBy { it.category }.eachCount()
+    return categories(income).sortedByDescending { counts[it] ?: 0 }
+}
+
+fun Book.frequentNotes(income:Boolean,category:String):List<String> =
+    entries.asReversed().asSequence().filter { it.income==income && it.refundOf==null &&
+        (category.isBlank() || it.category==category.trim()) }
+        .map { it.memo }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
+        .entries.sortedByDescending { it.value }.take(finance.prefs.quick).map { it.key }
+
+fun Book.confirmedCategory(memo:String,income:Boolean):String? {
+    if(memo.isBlank()) return null
+    return rules[(if(income) "+" else "-")+memo] ?: entries.asReversed()
+        .firstOrNull { it.income==income && it.refundOf==null && it.memo==memo }?.category
+}
+
+fun Book.needsCategory(row:Entry,raw:String):Boolean {
+    if(row.category.isBlank()) return true
+    val text=raw.substringBefore("//")
+    if('@' in text || Regex("""\s-c\s+\S+""").containsMatchIn(text)) return false
+    return row.memo.isNotBlank() && confirmedCategory(row.memo,row.income)==null
 }

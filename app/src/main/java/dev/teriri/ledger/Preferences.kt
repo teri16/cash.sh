@@ -110,7 +110,7 @@ fun PreferencesPanel(vm:CashModel) {
     fun update(key:String,value:Int) { p=p.copy(palette=Prefs().palette).config(key,value.toString()).copy(palette=p.palette) }
     val values=listOf(Triple("字級 · font",p.font,11..21),Triple("金額 · large",p.large,20..40),
         Triple("行距 · spacing",p.space,2..12),Triple("留白 · padding",p.margin,4..28),
-        Triple("品項數 · quick",p.quick,1..24),Triple("快捷列 · rows",p.rows,1..3))
+        Triple("備註數 · quick",p.quick,1..24),Triple("快捷列 · rows",p.rows,1..3))
     values.forEach { (name,value,range) ->
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             Text("$name  $value",Modifier.weight(1f))

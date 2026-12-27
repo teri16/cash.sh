@@ -81,7 +81,7 @@ fun parseEntry(input: String, book: Book, old: Entry? = null): Entry {
         body.matches(Regex("$chars+")) -> (old?.item ?: "") to body
         fields != null -> fields.groupValues[2].trim() to fields.groupValues[1].trim()
         suffix != null -> suffix.groupValues[1].trim() to suffix.groupValues[2].trim()
-        else -> throw IllegalArgumentException("請輸入品項與金額，例如 午餐 120")
+        else -> throw IllegalArgumentException("請輸入金額，例如 120 @餐飲 //午餐")
     }
     checkInput(';' !in item && '；' !in item && !item.contains(Regex("""\d\s+\D""")), "請逐筆輸入")
     val income = raw.startsWith('+') || (old?.income == true && !raw.startsWith('-'))

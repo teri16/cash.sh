@@ -7,8 +7,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-val defaultKeys=listOf("home","set","ls","month","stat","sub","budget","undo","redo","history","backup","restore","export","help","config")
-val availableKeys=defaultKeys+listOf("week","year","asset","cat","alias","clear","version","android","privacy","zero","drive")
+val defaultKeys=listOf("home","set","clear","ls","month","stat","sub","budget","history","help","config")
+val availableKeys=defaultKeys+listOf("week","year","asset","cat","alias","version","android","privacy","zero")
+val legacyBackupKeys=setOf("backup","restore","drive")
+val hiddenKeys=legacyBackupKeys+setOf("export","redo","undo")
+fun activeKeys(keys:List<String>)=keys.filter { it in availableKeys }.distinct().ifEmpty { defaultKeys }
 
 @Composable
 private fun Key(name:String,enabled:Boolean,action:()->Unit) {
@@ -22,9 +25,7 @@ fun Toolbar(vm:CashModel, book:Book) {
     val suggestions=remember(book,prefix) {
         if(prefix.isBlank()) emptyList() else {
             val matches=(commands+book.aliases.keys).filter { it.startsWith(prefix,true) && it!=prefix }
-            val items=book.entries.asReversed().asSequence().filter { it.item.startsWith(prefix,true) }
-                .distinctBy { it.item }.take(4).flatMap { sequenceOf(it.item+" ",it.item+" "+(if(it.income) "+" else "")+it.amount) }
-            (matches+items).distinct().take(10)
+            matches.filterNot { it.substringBefore(' ') in hiddenKeys }.distinct().take(10)
         }
     }
     fun append(text:String) { vm.input=(vm.input+text).take(1200) }
@@ -34,8 +35,8 @@ fun Toolbar(vm:CashModel, book:Book) {
         }
     }
     Row {
-        Key("Up",!vm.busy) { vm.navigate(1) }
-        Key("Down",!vm.busy) { vm.navigate(-1) }
+        Key("↑",!vm.busy) { vm.navigate(1) }
+        Key("↓",!vm.busy) { vm.navigate(-1) }
         key(prefix.isBlank()) {
             Column(Modifier.weight(1f)) {
                 if(prefix.isBlank()) {
@@ -104,7 +105,17 @@ fun CommandPanel(vm:CashModel) {
                 if(row!=null) {
                     Label(row.date+"  "+row.line(),mint,13)
                     if(!row.income && row.amount>vm.book!!.settings.limit) Label("超過單筆支出門檻",coral)
-                } else Label(rows[i].exceptionOrNull()?.message ?: "請檢查輸入",coral,13)
+                } else {
+                    Label(rows[i].exceptionOrNull()?.message ?: "請檢查輸入",coral,13)
+                    val book=vm.book!!
+                    val parsed=runCatching { datedEntry(expand(line.trim(),book.aliases),book,vm.day) }.getOrNull()
+                    if(parsed!=null) Chips(book.frequentCategories(parsed.income)) { category ->
+                        val suffix=if("//" in line) " //"+line.substringAfter("//") else ""
+                        vm.batchLines=vm.batchLines.toMutableList().apply {
+                            set(i,line.substringBefore("//").substringBefore('@').trim()+" @"+category+suffix)
+                        }
+                    }
+                }
                 if(rows.size>1) TextButton(onClick={ vm.batchLines=vm.batchLines.filterIndexed { j,_ -> j!=i } }) { Text("Skip") }
             }
             Button(enabled=!vm.busy && rows.all { it.isSuccess },onClick=vm::confirmBatch) { Text("Confirm · ${rows.size}") }

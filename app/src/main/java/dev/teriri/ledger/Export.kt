@@ -13,17 +13,17 @@ private fun String.xml()=filter { it.code>=32 || it in "\t\r\n" }
     .replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
 
 private fun Report.table():Sequence<List<Any>> = sequence {
-    yield(listOf("帳務日期","時間","品項","分類","類型","金額 TWD","定期","備註"))
-    for(row in rows) yield(listOf(row.date,row.time.substring(11,16),row.item,row.category,
+    yield(listOf("帳務日期","時間","分類","類型","金額 TWD","定期","備註"))
+    for(row in rows) yield(listOf(row.date,row.time.substring(11,16),row.category,
         when { row.refundOf!=null -> "退款"; row.income -> "收入"; else -> "支出" },
-        row.delta,if(row.recurring) "是" else "否",row.note))
+        row.delta,if(row.recurring) "是" else "否",row.memo))
 }
 
 fun Report.write(format:String, output:OutputStream) {
     when(format) {
         "txt" -> output.bufferedWriter().use { writer ->
             writer.write(lines.joinToString("\r\n")+"\r\n\r\n")
-            rows.forEach { writer.write(it.date+"  "+it.line()+"  "+it.note+"\r\n") }
+            rows.forEach { writer.write(it.date+"  "+it.line()+"\r\n") }
         }
         "csv" -> output.bufferedWriter().use { writer ->
             writer.write("\uFEFF")
@@ -65,7 +65,7 @@ fun Report.write(format:String, output:OutputStream) {
                 start("xl/worksheets/sheet$number.xml")
                 val writer=zip.bufferedWriter()
                 val width=if(number==1) 58 else 20
-                writer.write("""<worksheet xmlns="$sheet"><cols><col min="1" max="8" width="$width" customWidth="1"/></cols><sheetData>""")
+                writer.write("""<worksheet xmlns="$sheet"><cols><col min="1" max="7" width="$width" customWidth="1"/></cols><sheetData>""")
                 data.forEachIndexed { i,row ->
                     writer.write("""<row r="${i+1}">""")
                     row.forEachIndexed { j,value ->

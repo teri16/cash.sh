@@ -84,7 +84,7 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             }
         }
         "top" -> {
-            val grouped=costs.groupBy(Entry::item)
+            val grouped=costs.groupBy { it.memo.ifBlank { it.category } }
             val ranking=mapOf<String,(List<Entry>)->Long>(
                 "amount" to { it.sumOf(Entry::netExpense) },
                 "count" to { list -> list.count { !it.income }.toLong() },
@@ -124,8 +124,8 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             line("定期支出",regular)
             line("日均消費",(spent.toDouble()/span.days).roundToLong())
             line("交易筆數",rows.size.toLong())
-            lines.add("── "+if(category==null) "支出分類" else "品項明細")
-            costs.groupBy { if(category==null) it.category else it.item }.mapValues { it.value.sumOf(Entry::netExpense) }
+            lines.add("── "+if(category==null) "支出分類" else "備註明細")
+            costs.groupBy { if(category==null) it.category else it.memo.ifBlank { "無備註" } }.mapValues { it.value.sumOf(Entry::netExpense) }
                 .entries.sortedByDescending { it.value }.forEach { (name,value) ->
                     lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
                 }

@@ -108,7 +108,7 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
     Label("背景提醒依系統排程，可能延遲。",muted,13)
     TextButton(onClick={always=!always}) { Text(if(always) "每天提醒" else "尚未記帳才提醒") }
     TextButton(onClick={pin=!pin}) { Text("常駐通知："+if(pin) "開" else "關") }
-    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+listOf("隱藏","品項","品項及金額")[detail]) }
+    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+listOf("隱藏","備註","備註及金額")[detail]) }
     TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
     TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
     Button(enabled=time.isEmpty() || time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")),onClick={
