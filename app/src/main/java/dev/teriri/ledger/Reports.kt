@@ -1,0 +1,144 @@
+package dev.teriri.ledger
+
+import java.time.*
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import kotlin.math.roundToLong
+
+data class Period(val start:LocalDate,val end:LocalDate) {
+    init { checkInput(start<=end,"日期區間無效") }
+    val days get()=ChronoUnit.DAYS.between(start,end)+1
+    fun includes(row:Entry) = row.date>=start.toString() && row.date<=end.toString()
+}
+
+fun reportPeriod(arg:String,now:LocalDate,week:Int=7):Period {
+    fun date(token:String):LocalDate {
+        val parts=token.replace('-','/').split('/').map(String::toInt)
+        checkInput(parts.size in 2..3,"日期格式錯誤")
+        return LocalDate.of(if(parts.size==3) parts[0] else now.year,parts[parts.size-2],parts.last())
+    }
+    val month=YearMonth.from(now)
+    return when {
+        arg=="d" || arg=="today" -> Period(now,now)
+        arg=="w" -> Period(now.minusDays(((now.dayOfWeek.value-week+7)%7).toLong()),now)
+        arg=="m" -> Period(month.atDay(1),now)
+        arg=="q" -> Period(now.withDayOfMonth(1).minusMonths((now.monthValue-1)%3L),now)
+        arg=="year" -> Period(now.withDayOfYear(1),now)
+        arg.matches(Regex("""[1-9]\d{0,3}d""")) -> Period(now.minusDays(arg.dropLast(1).toLong()-1),now)
+        arg.matches(Regex("""\d{4}""")) -> Year.parse(arg).run { Period(atDay(1),minOf(atMonth(12).atEndOfMonth(),now)) }
+        arg.matches(Regex("""\d{4}[-/]\d{1,2}""")) -> YearMonth.of(arg.take(4).toInt(),arg.drop(5).toInt()).run {
+            Period(atDay(1),minOf(atEndOfMonth(),now))
+        }
+        '~' in arg -> Period(date(arg.substringBefore('~')),minOf(date(arg.substringAfter('~')),now))
+        else -> date(arg).let { Period(it,minOf(it,now)) }
+    }
+}
+
+private fun percent(n:Long,d:Long)=if(d<=0) "N/A" else String.format(Locale.US,"%.1f%%",n.toDouble()*100/d)
+private fun bar(amount:Long,max:Long):String {
+    val count=if(max<=0) 0 else (12.0*amount/max).roundToLong().toInt().coerceIn(0,12)
+    return "["+"#".repeat(count)+"-".repeat(12-count)+"]"
+}
+
+data class Report(val span:Period,val rows:List<Entry>,val lines:List<String>)
+
+fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report {
+    val args=command.trim().split(Regex("""\s+""")).drop(1)
+    val modes=listOf("top","cat","trend","compare","asset","summary")
+    val switches=listOf("--daily","--sub","sub","--full","--count","--max","--avg","--amount")
+    val mode=args.firstOrNull { it in modes } ?: "summary"
+    val period=args.filterNot { it in modes || it in switches || it.startsWith('@') }
+    checkInput(period.size<=1 && args.count { it in modes }<=1,"例：stat top m --count")
+    val scope=period.firstOrNull() ?: "m"
+    val span=if(mode=="trend" && period.isEmpty()) Period(now.withDayOfMonth(1).minusMonths(5),now)
+        else reportPeriod(scope,now,week)
+    val category=args.firstOrNull { it.startsWith('@') }?.drop(1)
+    val subset=entries.filter { ("--daily" !in args || !it.recurring) &&
+        (("sub" !in args && "--sub" !in args) || it.recurring) && (category==null || it.category==category) }
+    val rows=subset.filter(span::includes)
+    val incoming=rows.sumOf(Entry::netIncome)
+    val spent=rows.sumOf(Entry::netExpense)
+    val regular=rows.filter { it.recurring }.sumOf(Entry::netExpense)
+    val costs=rows.filter { it.netExpense!=0L }
+    val lines=mutableListOf("${span.start} ~ ${span.end} · TWD")
+    fun line(title:String,value:Long) { lines.add(title+"  "+value.money()) }
+    line("收入",incoming)
+    line("支出",spent)
+    line("結餘",incoming-spent)
+    lines.add("儲蓄率  "+percent(incoming-spent,incoming))
+    when(mode) {
+        "compare" -> {
+            checkInput(YearMonth.from(span.start)==YearMonth.from(span.end),"月份比較請輸入 stat compare 2026/12")
+            val prev=YearMonth.from(span.start).minusMonths(1)
+            val other=Period(prev.atDay(1),if("--full" in args) prev.atEndOfMonth() else prev.atDay(minOf(prev.lengthOfMonth(),span.end.dayOfMonth)))
+            val previous=subset.filter(other::includes)
+            lines.add("比較基準  ${other.start} ~ ${other.end}")
+            val prior=previous.sumOf(Entry::netExpense)
+            line("上月支出",prior)
+            lines.add("支出變化  "+(spent-prior).money()+" · "+percent(spent-prior,prior))
+            line("收入變化",incoming-previous.sumOf(Entry::netIncome))
+            (previous+rows).map(Entry::category).distinct().forEach { cat ->
+                val delta=rows.filter { it.category==cat }.sumOf(Entry::netExpense)-
+                    previous.filter { it.category==cat }.sumOf(Entry::netExpense)
+                if(delta!=0L) line(cat,delta)
+            }
+        }
+        "top" -> {
+            val grouped=costs.groupBy(Entry::item)
+            val ranking=mapOf<String,(List<Entry>)->Long>(
+                "amount" to { it.sumOf(Entry::netExpense) },
+                "count" to { list -> list.count { !it.income }.toLong() },
+                "max" to { list -> list.maxOfOrNull { it.netExpense.coerceAtLeast(0) } ?: 0 },
+                "avg" to { list -> (list.sumOf(Entry::netExpense).toDouble()/list.count { !it.income }.coerceAtLeast(1)).roundToLong() }
+            )
+            val titles=mapOf("amount" to "消費總額","count" to "消費次數","max" to "單筆最高","avg" to "平均每筆")
+            ranking.forEach { (name,metric) ->
+                if(args.none { it.removePrefix("--") in ranking } || "--$name" in args) {
+                    lines.add("── "+titles[name]+" TOP 5")
+                    grouped.mapValues { metric(it.value) }.entries.sortedByDescending { it.value }.take(5)
+                        .forEachIndexed { i,p -> line("${i+1}  "+p.key,p.value) }
+                }
+            }
+        }
+        "asset" -> {
+            val start=settings.opening+entries.filter { it.date<span.start.toString() }.sumOf(Entry::delta)+
+                finance.corrections.filter { it.date<span.start.toString() }.sumOf { it.delta }
+            val changes=finance.corrections.filter { it.date>=span.start.toString() && it.date<=span.end.toString() }.sumOf { it.delta }
+            line("期初資產",start)
+            line("資產校正",changes)
+            line("期末資產",start+changes+rows.sumOf(Entry::delta))
+        }
+        "trend" -> {
+            val daily=span.days<=31
+            val values=linkedMapOf<String,Long>()
+            var date=span.start
+            while(date<=span.end && values.size<120) {
+                val k=if(daily) date.toString() else YearMonth.from(date).toString()
+                values[k]=rows.filter { it.date.startsWith(k) }.sumOf(Entry::netExpense)
+                date=if(daily) date.plusDays(1) else date.withDayOfMonth(1).plusMonths(1)
+            }
+            values.forEach { (k,v) -> line(k+" "+bar(v,values.values.maxOrNull()?:0),v) }
+        }
+        else -> {
+            line("日常支出",spent-regular)
+            line("定期支出",regular)
+            line("日均消費",(spent.toDouble()/span.days).roundToLong())
+            line("交易筆數",rows.size.toLong())
+            lines.add("── "+if(category==null) "支出分類" else "品項明細")
+            costs.groupBy { if(category==null) it.category else it.item }.mapValues { it.value.sumOf(Entry::netExpense) }
+                .entries.sortedByDescending { it.value }.forEach { (name,value) ->
+                    lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
+                }
+            if(scope=="year" || scope.matches(Regex("""\d{4}"""))) {
+                lines.add("月份   收入 / 支出 / 結餘")
+                for(m in 1..span.end.monthValue) {
+                    val monthly=rows.filter { LocalDate.parse(it.date).monthValue==m }
+                    val income=monthly.sumOf(Entry::netIncome)
+                    val out=monthly.sumOf(Entry::netExpense)
+                    lines.add("$m 月  "+income.money()+"/"+out.money()+"/"+(income-out).money())
+                }
+            }
+        }
+    }
+    return Report(span,rows,lines)
+}

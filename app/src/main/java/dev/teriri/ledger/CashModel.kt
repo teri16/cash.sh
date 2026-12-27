@@ -19,6 +19,7 @@ fun Entry.line() = item + "  " + category + "  " + (if (income) "+" else "−") 
 class CashModel(app: Application): AndroidViewModel(app) {
     private val database = lazy { openLedger(app) }
     private val db by database
+    internal suspend fun <T> driveDb(block:(LedgerDb)->T):T=withContext(Dispatchers.IO) { block(db) }
     override fun onCleared() {
         if (database.isInitialized()) db.close()
     }
@@ -28,10 +29,46 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var busy by mutableStateOf(false)
     var input by mutableStateOf("")
     var error by mutableStateOf("")
+    var settingsOpen by mutableStateOf(false)
     var panel by mutableStateOf("")
     var draft by mutableStateOf<Entry?>(null)
     var restore by mutableStateOf<Book?>(null)
+    var previousIds by mutableStateOf(listOf<String>())
     var previousLines by mutableStateOf(listOf<String>())
+    var reportCommand by mutableStateOf("stat")
+    var reportFormat by mutableStateOf("csv")
+    fun writeReport(uri:Uri) {
+        val selected=book ?: return
+        val cmd=reportCommand
+        val format=reportFormat
+        run("報表匯出失敗，請檢查檔案權限") {
+            val report=selected.report(cmd,day)
+            requireNotNull(resolver.openOutputStream(uri,"wt")).use { report.write(format,it) }
+            "✓ 已匯出 "+format.uppercase()+" · "+report.rows.size+" 筆"
+        }
+    }
+
+    var askText by mutableStateOf("")
+    var accept:()->Unit={}
+
+    fun ask(title:String,detail:String,confirm:()->Unit) {
+        askText=title+"\n"+detail
+        accept=confirm
+        panel="財務確認"
+    }
+    fun change(message:String, transform:(Book)->Book) = run {
+        db.changeFinance(transform)
+        message
+    }
+    fun addCredit(credit:Entry)=run {
+        db.modify(null,credit)
+        "✓ 已退款 "+credit.amount.money()
+    }
+    fun limit(amount:Long)=run {
+        db.journal().save(requireNotNull(db.load()).settings.copy(limit=amount))
+        "✓ 已更新支出門檻"
+    }
+    fun refresh() { if(ready && !busy && panel.isBlank()) run { null } }
     var filter by mutableStateOf("ls")
     var history by mutableStateOf(listOf<String>())
     private var cursor = -1
@@ -40,7 +77,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var shortcuts by mutableStateOf(defaultKeys)
     private val writes = kotlinx.coroutines.channels.Channel<Session>(kotlinx.coroutines.channels.Channel.CONFLATED)
     fun persist() {
-        if (ready) writes.trySend(Session(day.toString(),history,messages,previousLines,filter,visible))
+        if (ready) writes.trySend(Session(day.toString(),history,messages,previousLines,filter,visible,previousIds))
     }
     fun navigate(step:Int) {
         cursor=(cursor+step).coerceIn(-1,history.lastIndex)
@@ -60,7 +97,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var visible by mutableStateOf(true)
     var messages by mutableStateOf(listOf<String>())
     private var old: Entry? = null
-    val rows get() = query(book?.entries.orEmpty(),filter,day)
+    val rows get() = query(book?.entries.orEmpty(),filter,day,book?.finance?.prefs?.week ?: 7)
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for (snapshot in writes) {
@@ -71,14 +108,12 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 }
             }
         }
+        scheduleCheck(app)
         run("無法開啟加密帳本，請勿清除應用程式資料") { db.load()?.validate(); null }
         viewModelScope.launch {
             while (true) {
                 delay(15000)
-                if (day != LocalDate.now()) {
-                    day = LocalDate.now()
-                    home()
-                }
+                if(day!=book?.finance?.today() && book!=null) refresh()
             }
         }
     }
@@ -90,13 +125,20 @@ class CashModel(app: Application): AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val first = !ready
+                var alerts = ""
                 val (notice, next, saved) = withContext(Dispatchers.IO) {
                     val result = action()
+                    alerts=db.processDue(getApplication())
                     val session = if(first) db.journal().read("session")?.let { Json.decodeFromString<Session>(it) } else null
                     val keys = db.journal().read("toolbar")?.let { Json.decodeFromString<List<String>>(it) } ?: defaultKeys
-                    Triple(result, db.load(), session to keys)
+                    val next=db.load()
+                    val ctx=getApplication<Application>()
+                    if(next!=null) runCatching { ctx.drawWidgets(next); ctx.remind(next) }
+                    Triple(result, next, session to keys)
                 }
                 book = next
+                val effective=next?.finance?.today() ?: LocalDate.now()
+                if(effective!=day) { day=effective; home() }
                 shortcuts=saved.second
                 saved.first?.let { state ->
                     history=state.history.take(100)
@@ -104,16 +146,19 @@ class CashModel(app: Application): AndroidViewModel(app) {
                         visible=state.visible
                         messages=state.lines.takeLast(200)
                         previousLines=state.previous.takeLast(200-messages.size)
-                        filter=state.filter
+                        previousIds=state.previousIds.takeLast(previousLines.size).takeIf { it.size==previousLines.size } ?: List(previousLines.size){""}
+                        filter=runCatching { query(emptyList(),state.filter,day,next?.finance?.prefs?.week ?: 7); state.filter }.getOrDefault("ls")
                     }
                 }
                 ready = true
                 if (notice != null) {
                     input = ""
+                    if(quickActive && notice.startsWith("✓ ")) quickSaved=true
                     panel = ""
-                    if(notice.startsWith("✓ 已還原")) { history=emptyList(); home() }
+                    if(notice.startsWith("✓ 已還原")) { settingsOpen=false; history=emptyList(); restore=null; home() }
                     log(notice)
                 }
+                if(alerts.isNotEmpty() && (first || notice!=null || !messages.contains(alerts))) log(alerts)
             } catch (e: Exception) {
                 error = if (e is IllegalArgumentException && failure == "操作失敗，請重試")
                     e.message ?: failure else failure
@@ -124,16 +169,28 @@ class CashModel(app: Application): AndroidViewModel(app) {
     fun log(line: String) {
         messages = (messages + line.lines()).takeLast(200)
         previousLines=previousLines.takeLast(200-messages.size)
+        previousIds=previousIds.takeLast(previousLines.size)
         persist()
     }
-    fun home() { previousLines=emptyList(); messages = emptyList(); visible = true; filter = "ls"; persist() }
-    fun setup(settings: Settings) = run {
+    fun home() { previousLines=emptyList(); previousIds=emptyList(); messages = emptyList(); visible = true; filter = "ls"; persist() }
+    fun preferences(p:Prefs) = change("✓ 已儲存偏好設定") { it.copy(finance=it.finance.copy(prefs=p)) }
+
+    fun setup(settings: Settings,preferences:Prefs=Prefs()) = run {
         check(db.load() == null)
-        db.replace(Book(settings))
+        db.replace(Book(settings,finance=Finance(prefs=preferences)))
         "✓ 帳本已建立 · 試試 早餐 50 或 help"
     }
 
+    var quickActive=false
+    var quickSaved by mutableStateOf(false)
+    fun startQuick(row:Entry) {
+        old=null
+        draft=row
+        quickActive=true
+        panel="新增交易"
+    }
     fun edit(row: Entry) {
+        if(row.refundOf!=null) { error="退款請使用 rm 編號 刪除後重建"; return }
         old = row
         draft = row
         panel = "編輯交易"
@@ -148,7 +205,14 @@ class CashModel(app: Application): AndroidViewModel(app) {
         val previous = old
         run {
             db.modify(previous, e)
-            "✓ " + e.line()
+            val saved=requireNotNull(db.load())
+            val sum=saved.summary(day)
+            val notice="✓ "+e.line()
+            when(saved.finance.prefs.feedback) {
+                0 -> notice
+                1 -> notice+"\n今日支出 "+sum.today.money()
+                else -> notice+"\n"+e.date+" "+e.time.substring(11,16)+"  "+e.note+"\n今日支出 "+sum.today.money()+" · 總資產 "+sum.assets.money()
+            }
         }
     }
 
@@ -200,7 +264,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 replay(requireNotNull(history.getOrNull(n-1)) { "找不到歷史指令" })
                 return
             }
-            val cmd=expand(entered,current.aliases)
+            val cmd=if(entered=="set") entered else expand(entered,current.aliases)
             val verb=cmd.substringBefore(' ')
             val arg=cmd.substringAfter(' ',"").trim()
             if(verb!="history") history=(listOf(entered)+history).take(100)
@@ -211,23 +275,73 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 cmd=="home" || cmd=="overview" -> home()
                 verb=="ls" || verb=="find" -> {
                     checkInput(cmd!="find","請輸入搜尋字詞")
-                    query(current.entries,cmd,day)
-                    val prior=if(visible) listOf("❯ "+filter)+rows.takeLast(100).map { it.date+"  "+it.line() } else emptyList()
+                    query(current.entries,cmd,day,current.finance.prefs.week)
+                    val shown=if(visible) rows.takeLast(100) else emptyList()
+                    val prior=if(visible) listOf("❯ "+filter)+shown.map { it.date+"  "+it.line() } else emptyList()
                     previousLines=(previousLines+prior+messages).takeLast(200)
+                    previousIds=(previousIds+List(if(visible) 1 else 0){""}+shown.map { it.id }+List(messages.size){""}).takeLast(200)
                     messages=emptyList()
                     filter=cmd
                     visible=true
                     persist()
                 }
-                cmd=="clear" || cmd=="cls" -> { previousLines=emptyList(); messages=emptyList(); visible=false; persist() }
-                cmd=="version" || cmd=="about" -> log("cash.sh  0.2.0 · TWD")
+                cmd=="clear" || cmd=="cls" -> { previousLines=emptyList(); previousIds=emptyList(); messages=emptyList(); visible=false; persist() }
+                cmd=="version" || cmd=="about" -> log("cash.sh  "+BuildConfig.VERSION_NAME+" · TWD")
+                verb in listOf("asset","refund","sub","budget","limit","cutoff") || futureInput(cmd,day) -> financeCommand(cmd,current)
+                verb=="stat" -> {
+                    val report=current.report(cmd,day)
+                    reportCommand=cmd
+                    log(report.lines.joinToString("\n"))
+                }
+                verb=="export" -> {
+                    reportFormat=arg.substringBefore(' ').ifBlank { "csv" }
+                    checkInput(reportFormat in listOf("txt","csv","xlsx"),"export csv / xlsx / txt")
+                    if(" " in arg) {
+                        val scope="stat "+arg.substringAfter(' ')
+                        current.report(scope,day)
+                        reportCommand=scope
+                    }
+                    panel="匯出報表"
+                }
                 verb=="help" -> log(helpText)
-                cmd=="asset" -> log("總資產  "+current.assets.money())
-                cmd=="cat" -> log((expenseCategories+incomeCategories+current.entries.map { it.category }).distinct().joinToString(" · "))
+
+                cmd=="cat" -> log("支出 "+current.categories(false).joinToString(" · ")+"\n收入 "+current.categories(true).joinToString(" · "))
+                verb=="cat" -> {
+                    val args=arg.split(' ')
+                    val income=args.getOrNull(1)=="+"
+                    checkInput(args.getOrNull(1) in listOf("+","-"),"cat add - 美食 或 cat mv - 餐飲 美食")
+                    val p=current.finance.prefs
+                    if(args.first()=="add" && args.size==3) {
+                        val names=(current.categories(income)+args[2]).distinct()
+                        preferences(if(income) p.copy(incomeOptions=names) else p.copy(categories=names))
+                    } else {
+                        checkInput(args.first() in listOf("mv","rm") && args.size==4,"請指定替代分類，例如 cat rm - 餐飲 美食")
+                        val from=args[2]
+                        val to=args[3]
+                        val count=current.entries.count { it.income==income && it.category==from }
+                        ask("移動分類","$from → $to · $count 筆交易，含關聯排程及復原紀錄。此操作無法 undo。") {
+                            run { db.moveCategory(income,from,to); "✓ 已移動分類" }
+                        }
+                    }
+                }
+                cmd=="set" -> settingsOpen=true
+                cmd=="android" -> panel="Android 設定"
+                cmd=="zero" -> change("✓ 已更新無消費標記") { b ->
+                    val date=day.toString()
+                    checkInput(b.entries.none { it.date==date && !it.income && !it.recurring },"今日已有支出")
+                    val days=b.finance.noSpend
+                    b.copy(finance=b.finance.copy(noSpend=if(date in days) days-date else days+date))
+                }
+                cmd=="privacy" -> panel="隱私"
+                cmd=="drive" || cmd=="backup drive" -> panel="Google Drive"
+                cmd=="backup auto" -> panel="自動備份"
                 cmd=="backup" -> panel="本地備份"
                 cmd=="restore" -> panel="還原備份"
-                cmd=="budget" -> panel="每月預算"
-                cmd=="config" -> panel="快捷列"
+
+                cmd=="config toolbar" -> panel="快捷列"
+                cmd=="config" -> panel="系統設定"
+                cmd=="config reset" -> ask("重設外觀","保留帳目與預算") { preferences(Prefs(categories=current.finance.prefs.categories,incomeOptions=current.finance.prefs.incomeOptions)) }
+                verb=="config" -> preferences(current.finance.prefs.config(arg.substringBefore(' '),arg.substringAfter(' ',"")))
                 cmd=="history clear" -> { history=emptyList(); persist() }
                 verb=="history" -> { input=arg; panel="指令歷史"; return }
                 cmd=="rule" || cmd=="rule ls" -> log(current.rules.entries.joinToString("\n") { it.key+" → "+it.value }.ifBlank { "尚未學習分類" })
@@ -262,10 +376,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 verb=="edit" || verb=="cp" -> {
                     val n=arg.substringBefore(' ').toIntOrNull() ?: 0
                     val row=requireNotNull(rows.getOrNull(n-1)) { "請指定目前清單的編號" }
+                    checkInput(row.refundOf==null,"退款請使用 rm 編號 刪除後重建")
                     if(verb=="cp") {
                         checkInput(' ' !in arg,"請輸入 cp 編號")
                         old=null
-                        save(row.copy(id=java.util.UUID.randomUUID().toString(), time=java.time.LocalDateTime.now().toString(),date=day.toString()))
+                        save(row.copy(scheduleKey=null,recurring=false,id=java.util.UUID.randomUUID().toString(), time=java.time.LocalDateTime.now().toString(),date=day.toString()))
                     } else {
                         val value=arg.substringAfter(' ',"").trim()
                         edit(when {
@@ -298,20 +413,21 @@ class CashModel(app: Application): AndroidViewModel(app) {
         catch (_:DateTimeException) { error="日期或時間無效" }
     }
 
-    fun budget(value: Long?) = run {
-        val settings = requireNotNull(db.load()).settings
-        db.journal().save(settings.copy(budget=value))
-        "✓ 預算設定已更新"
+    fun budget(value: Long?,next:Boolean=false) {
+        val month=java.time.YearMonth.from(day).plusMonths(if(next) 1 else 0)
+        change("✓ 預算設定已更新 · "+month) {
+            it.copy(finance=it.finance.copy(budgets=it.finance.budgets+(month.toString() to value)))
+        }
     }
 
-    fun export(uri: Uri, password: String) = run("無法寫入備份，請確認剩餘空間及權限") {
-        val bytes = Backup.export(requireNotNull(db.load()), password)
+    fun export(uri: Uri, password: String?) = run("無法寫入備份，請確認剩餘空間及權限") {
+        val bytes = Backup.manual(db.runInTransaction<Book> { requireNotNull(db.load()) }, password)
         require(bytes.size <= 32*1024*1024)
         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
-        "✓ 已匯出加密備份"
+        if(password==null) "✓ 已匯出未加密備份" else "✓ 已匯出加密備份"
     }
 
-    fun preview(uri: Uri, password: String) {
+    fun preview(uri: Uri, password: String?) {
         if (busy) return
         busy = true
         error = ""
@@ -328,7 +444,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                             bytes.write(buf,0,n)
                         }
                     }
-                    Backup.read(bytes.toByteArray(),password)
+                    Backup.manualRead(bytes.toByteArray(),password)
                 }
                 panel = "確認覆蓋"
             } catch (_: Exception) { error = "無法還原，請檢查密碼、版本或檔案完整性" }
@@ -336,12 +452,46 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
     }
 
-    fun importBook() {
+    suspend fun vaultSettings()=withContext(Dispatchers.IO) {
+        val dao=db.journal()
+        Triple(dao.read("vaultPassword")!=null,dao.read("vaultDays") ?: "7",dao.read("vaultKeep") ?: "5")
+    }
+    fun vault(password:String,days:String,keep:String)=run {
+        db.runInTransaction {
+            val dao=db.journal()
+            if(password.isEmpty()) dao.removeVault()
+            else {
+                dao.write(TerminalRecord("vaultPassword",password))
+                dao.write(TerminalRecord("vaultDays",days.toInt().toString()))
+                dao.write(TerminalRecord("vaultKeep",keep.toInt().toString()))
+            }
+        }
+        db.snapshot(getApplication(),true)
+        if(password.isEmpty()) "✓ 已停用自動備份" else "✓ 已建立並驗證加密備份"
+    }
+    fun localPreview(file:java.io.File,password:String) {
+        busy=true
+        viewModelScope.launch {
+            try {
+                restore=withContext(Dispatchers.IO){Backup.read(file.readBytes(),password)}
+                panel="確認覆蓋"
+            } catch(_:Exception){ error="請確認備份密碼及檔案完整性" }
+            finally { busy=false }
+        }
+    }
+
+    fun importBook(preferBackup:Boolean?=null,safety:String?=null) {
         val snapshot = requireNotNull(restore)
-        home()
         run {
-            db.replace(snapshot)
-            "✓ 已還原 " + snapshot.entries.size + " 筆交易"
+            val count=db.runInTransaction<Int> {
+                val original=db.load()
+                val next=if(preferBackup==null) snapshot else requireNotNull(original).merge(snapshot,preferBackup)
+                if(safety!=null && original!=null) getApplication<Application>().beforeRestore(original,safety)
+                db.replace(next)
+                next.entries.size
+            }
+            getApplication<Application>().scheduleDrive(DriveSettings())
+            "✓ 已還原（請重新設定自動備份） " + count + " 筆交易"
         }
     }
 }

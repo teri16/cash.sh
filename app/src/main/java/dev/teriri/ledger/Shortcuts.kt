@@ -7,8 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-val defaultKeys=listOf("home","ls","month","budget","undo","redo","history","backup","restore","help","config")
-val availableKeys=defaultKeys+listOf("week","year","asset","cat","alias","clear","version")
+val defaultKeys=listOf("home","set","ls","month","stat","sub","budget","undo","redo","history","backup","restore","export","help","config")
+val availableKeys=defaultKeys+listOf("week","year","asset","cat","alias","clear","version","android","privacy","zero","drive")
 
 @Composable
 private fun Key(name:String,enabled:Boolean,action:()->Unit) {
@@ -34,12 +34,15 @@ fun Toolbar(vm:CashModel, book:Book) {
         }
     }
     Row {
-        Key("↑",!vm.busy) { vm.navigate(1) }
-        Key("↓",!vm.busy) { vm.navigate(-1) }
+        Key("Up",!vm.busy) { vm.navigate(1) }
+        Key("Down",!vm.busy) { vm.navigate(-1) }
         key(prefix.isBlank()) {
-            Row(Modifier.weight(1f).horizontalScroll(rememberScrollState())) {
+            Column(Modifier.weight(1f)) {
                 if(prefix.isBlank()) {
-                    vm.shortcuts.forEach { name ->
+                    val n=book.finance.prefs.rows
+                    vm.shortcuts.chunked((vm.shortcuts.size+n-1)/n).forEach { group ->
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        group.forEach { name ->
                         Key(name,!vm.busy) {
                             vm.submit(when(name) {
                                 "month" -> "ls m"
@@ -49,7 +52,9 @@ fun Toolbar(vm:CashModel, book:Book) {
                             })
                         }
                     }
-                } else {
+                    }
+                    }
+                } else Row(Modifier.horizontalScroll(rememberScrollState())) {
                     val keys=if(prefix.any { it.isDigit() } || prefix.startsWith('='))
                         listOf("+","-","×","÷","(",")","@","//",";") else listOf("Tab","+","-","@","/","~","=",";")
                     keys.forEach { key ->
@@ -72,7 +77,7 @@ fun CommandPanel(vm:CashModel) {
             Field("搜尋指令",vm.input) { vm.input=it }
             vm.history.forEachIndexed { i,cmd ->
                 if(cmd.contains(vm.input,true)) Label("${i+1}  $cmd",blue,14,
-                    Modifier.fillMaxWidth().clickable { vm.input=""; vm.panel=""; vm.replay(cmd) }.padding(8.dp))
+                    Modifier.fillMaxWidth().clickable { vm.input=""; vm.panel=""; vm.settingsOpen=false; vm.replay(cmd) }.padding(8.dp))
             }
             if(vm.history.isEmpty()) Label("尚無指令紀錄",muted)
         }

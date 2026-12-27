@@ -28,6 +28,11 @@ class CommandsTest {
         assertEquals(2,selectedRows("1~2 2",rows).size)
         assertTrue(runCatching { selectedRows("1~4",rows) }.isFailure)
     }
+    @Test fun replayOnlyReads() {
+        assertFalse(eligibleReplay("cat add - 娛樂"))
+        assertFalse(eligibleReplay("asset set 10"))
+        assertTrue(eligibleReplay("asset history"))
+    }
     @Test fun aliasesAndSafeReplay() {
         val map=mapOf("餐" to "早餐 50","list" to "ls")
         assertEquals("ls m",expand("list m",map))

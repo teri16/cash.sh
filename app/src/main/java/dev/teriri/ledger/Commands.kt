@@ -4,12 +4,12 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 import kotlinx.serialization.Serializable
 
-val commands = listOf("home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
+val commands = listOf("set","drive","backup drive","android","zero","privacy","backup auto","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
     "add","edit","cp","rm","undo","redo","budget","backup","restore","version","help","history",
-    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about")
+    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","budget warn","cutoff","limit")
 val reserved = commands + listOf("stat","sub","refund","rule","export","import","startup","lock")
-fun validAlias(name:String, body:String) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
-    name !in reserved && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
+fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
+    (name !in reserved || existing && name in setOf("drive","set")) && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
 
 fun expand(raw:String, aliases:Map<String,String>):String {
     var result=raw.trim()
@@ -24,11 +24,11 @@ fun expand(raw:String, aliases:Map<String,String>):String {
 
 @Serializable
 data class Session(val date:String="", val history:List<String> = emptyList(),
-    val lines:List<String> = emptyList(), val previous:List<String> = emptyList(), val filter:String="ls", val visible:Boolean=true)
+    val lines:List<String> = emptyList(), val previous:List<String> = emptyList(), val filter:String="ls", val visible:Boolean=true,val previousIds:List<String> = emptyList())
 
-private fun sunday(day:LocalDate) = day.with(TemporalAdjusters.previousOrSame(DayOfWeek.SUNDAY))
+private fun weekStart(day:LocalDate,week:Int)=day.with(TemporalAdjusters.previousOrSame(DayOfWeek.of(week)))
 
-private fun dateOf(word:String, day:LocalDate):LocalDate? {
+private fun dateOf(word:String, day:LocalDate,week:Int):LocalDate? {
     val num=word.filter(Char::isDigit).toIntOrNull()
     val parts=word.split('/','-')
     return when {
@@ -37,8 +37,8 @@ private fun dateOf(word:String, day:LocalDate):LocalDate? {
         word=="前天" -> day.minusDays(2)
         word.matches(Regex("""\d{1,4}天前""")) -> day.minusDays(num!!.toLong())
         word.matches(Regex("""[上本]週[日天一二三四五六]""")) ->
-            sunday(day).minusWeeks(if(word.startsWith("上")) 1 else 0)
-                .plusDays("日一二三四五六".indexOf(word.last()).coerceAtLeast(0).toLong())
+            weekStart(day,week).minusWeeks(if(word.startsWith("上")) 1 else 0)
+                .plusDays((("日一二三四五六".indexOf(word.last()).coerceAtLeast(0)-week+7)%7).toLong())
         word.matches(Regex("""上個?月\d{1,2}[日號]""")) -> day.minusMonths(1).withDayOfMonth(num!!)
         word.matches(Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")) ->
             LocalDate.of(parts[0].toInt(),parts[1].toInt(),parts[2].toInt())
@@ -62,9 +62,9 @@ fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
     val fraction=token.matches(Regex("""\d{1,2}/\d{1,2}""")) &&
         text.substringAfter(' ',"").none(Char::isDigit)
     val date=when {
-        explicit!=null -> requireNotNull(dateOf(explicit!!,today)) { "日期格式錯誤" }
+        explicit!=null -> requireNotNull(dateOf(explicit!!,today,book.finance.prefs.week)) { "日期格式錯誤" }
         fraction -> null
-        else -> dateOf(token,today)
+        else -> dateOf(token,today,book.finance.prefs.week)
     }
     if (date!=null && explicit==null) text=text.removePrefix(token).trim()
     val clock=text.substringBefore(' ')
@@ -78,7 +78,7 @@ fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
     return row.copy(time=day.atTime(time).toString(),date=day.toString())
 }
 
-fun query(rows:List<Entry>, cmd:String, today:LocalDate):List<Entry> {
+fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7):List<Entry> {
     val args=cmd.split(Regex("""\s+""")).drop(1)
     if(cmd.startsWith("find ")) {
         val month=args.lastOrNull()=="-m"
@@ -92,11 +92,11 @@ fun query(rows:List<Entry>, cmd:String, today:LocalDate):List<Entry> {
     val ranges=args.filterNot { it.startsWith('@') || it=="+" || it=="-" }
     checkInput(ranges.size<=1,"一次只可查詢一個日期區間")
     val period=ranges.firstOrNull() ?: "today"
-    fun exact(s:String)=requireNotNull(dateOf(s,today)) { "日期格式錯誤" }
+    fun exact(s:String)=requireNotNull(dateOf(s,today,week)) { "日期格式錯誤" }
     val span=when {
         period=="today" -> today..today
         period=="y" -> today.minusDays(1)..today.minusDays(1)
-        period=="w" -> sunday(today)..today
+        period=="w" -> weekStart(today,week)..today
         period=="m" -> today.withDayOfMonth(1)..today
         period=="year" -> today.withDayOfYear(1)..today
         period.matches(Regex("""[1-9]\d{0,3}d""")) -> today.minusDays(period.dropLast(1).toLong()-1)..today
@@ -110,7 +110,7 @@ fun query(rows:List<Entry>, cmd:String, today:LocalDate):List<Entry> {
 }
 
 fun eligibleReplay(cmd:String) = cmd.startsWith("=") || cmd.substringBefore(' ') in
-    setOf("ls","find","help","overview","version","asset","cat","about") || cmd=="alias"
+    setOf("ls","find","help","overview","stat","version","about") || cmd in setOf("alias","cat","asset","asset history")
 
 fun selectedRows(arg:String, rows:List<Entry>):List<Entry> {
     fun index(s:String)=requireNotNull(s.toIntOrNull()?.takeIf { it in 1..rows.size }) { "請指定清單中的有效編號" }
@@ -130,8 +130,19 @@ ls 12/01~12/15 · ls m @餐飲
 find 咖啡 -m · asset 資產 · cat 分類
 edit 1 編輯 · rm 1~3 刪除 · cp 1 複製
 undo 復原 · redo 重做 · budget 預算
+每月28日 Netflix 320 · 每2個月 電費 ?
+sub next / pay / skip / pause / resume / rm
+明天 早餐 50 · refund 1 30 · asset set 5000
+cutoff 04:00 · limit 5000 · budget warn 70 90 100
+stat d / w / m / q / year / 30d
+stat cat / top / compare / trend / asset
+stat @餐飲 --daily · export csv / txt / xlsx
 alias cf 咖啡 65 · unalias cf
+cat add - 美食 · cat mv - 餐飲 美食
 rule ls · rule add 麥當勞 餐飲 · rule rm 麥當勞
 history 歷史 · history clear 清除輸入紀錄
-backup 備份 · restore 還原
-home 首頁 · clear 清空畫面 · config 快捷列"""
+drive 雲端備份與還原
+backup 備份 · backup auto 自動備份 · restore 還原
+privacy 安全鎖 · android 提醒與小工具 · zero 今日無消費
+home 首頁 · clear 清空畫面 · set 設定總覽 · config 外觀
+config theme AMOLED · config font 16 · config toolbar"""

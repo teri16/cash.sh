@@ -1,0 +1,185 @@
+package dev.teriri.ledger
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+
+private data class SettingLink(val section:String,val title:String,val value:String,val key:String,val target:String)
+
+@Composable
+fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
+    val f=b.finance
+    val p=f.prefs
+    val store=LocalHost.current.privacy
+    var search by remember { mutableStateOf("") }
+    var local by remember { mutableStateOf("讀取中…") }
+    var cloud by remember { mutableStateOf("讀取中…") }
+    val scroll=rememberScrollState()
+    fun leave() { vm.settingsOpen=false; vm.error=""; vm.input="" }
+    BackHandler(enabled=vm.panel.isBlank() && !vm.busy) { leave() }
+    LaunchedEffect(vm.panel,vm.busy) {
+        if(vm.panel.isEmpty() && !vm.busy) {
+            runCatching {
+                val (enabled,days,keep)=vm.vaultSettings()
+                local=if(enabled) "每 $days 天 · 保留 $keep 份" else "未啟用"
+                cloud=vm.driveDb { db ->
+                    val cfg=db.cloud()
+                    when {
+                        cfg.enabled -> "每 ${cfg.days} 天 · 保留 ${cfg.keep} 份"
+                        cfg.account.isEmpty() -> "尚未連結"
+                        else -> "已連結 · 自動備份關閉"
+                    }
+                }
+            }.onFailure { local="請開啟查看"; cloud="請開啟查看" }
+        }
+    }
+    val theme=themes.entries.firstOrNull { it.value==p.palette }?.key ?: "自訂"
+    val lock=when(store.getString("mode","off")) { "pin" -> "PIN"; "device" -> "裝置驗證"; else -> "未鎖定" }
+    val daily=store.getString("daily","").orEmpty().ifBlank { "關閉" }
+    val links=listOf(
+        SettingLink("介面與操作","外觀與字體","$theme · ${p.font} sp · 週${"一二三四五六日"[p.week-1]}起算","config","系統設定"),
+        SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷品項 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
+        SettingLink("介面與操作","快捷列與按鍵順序","${vm.shortcuts.size} 個按鍵 · ${p.rows} 列","keys","快捷列"),
+        SettingLink("帳本與預算","每月預算",b.budget(vm.day)?.money() ?: "未啟用","budget","每月預算"),
+        SettingLink("帳本與預算","預算警告",f.thresholds.joinToString(" / ") { "$it%" },"warn","預算警告"),
+        SettingLink("帳本與預算","單筆支出提醒",b.settings.limit.money(),"limit","單筆支出提醒"),
+        SettingLink("帳本與預算","帳務換日時間",f.cutoff,"cutoff","帳務換日時間"),
+        SettingLink("帳本與預算","資產校正","目前資產 "+b.assets.money(),"asset","資產校正"),
+        SettingLink("帳本與預算","定期與預定收支","${f.plans.count { !it.cancelled }} 個項目","sub","定期與預定收支"),
+        SettingLink("分類與指令","收支分類","新增、改名或合併分類","cat","收支分類"),
+        SettingLink("分類與指令","分類規則","${b.rules.size} 條規則","rule","分類規則"),
+        SettingLink("分類與指令","指令別名","${b.aliases.size} 個別名","alias","指令別名"),
+        SettingLink("分類與指令","指令歷史","查詢或清除歷史","history","管理歷史"),
+        SettingLink("系統與安全","通知、小工具與快速記帳","每日提醒 · $daily","android","Android 設定"),
+        SettingLink("系統與安全","安全鎖與畫面隱私","$lock · 截圖、多工預覽","privacy","隱私"),
+        SettingLink("備份與資料","本機自動備份","$local · 外部資料夾","auto","自動備份"),
+        SettingLink("備份與資料","Google Drive",cloud,"drive","Google Drive"),
+        SettingLink("備份與資料","手動備份","加密檔案或明文 JSON","backup","本地備份"),
+        SettingLink("備份與資料","還原備份","預覽、合併或覆蓋","restore","還原備份"),
+        SettingLink("備份與資料","報表匯出","CSV / XLSX / TXT","export","匯出報表"),
+        SettingLink("其他","重設外觀與偏好","保留帳目及分類","reset","重設偏好")
+    )
+    Row(verticalAlignment=Alignment.CenterVertically) {
+        Label("❯ 設定總覽",mint,19,Modifier.weight(1f))
+        TextButton(onClick=::leave,enabled=!vm.busy){ Text("Back") }
+    }
+    Field("搜尋設定或指令",search) { search=it }
+    LaunchedEffect(search) { scroll.scrollTo(0) }
+    val filtered=links.filter { listOf(it.title,it.section,it.value,it.key,it.target).any { part -> part.contains(search.trim(),true) } }
+    Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
+        if(filtered.isEmpty()) Label("沒有符合的設定",muted)
+        filtered.groupBy { it.section }.forEach { (section,rows) ->
+            Label("── $section",blue,13,Modifier.padding(top=14.dp,bottom=4.dp))
+            rows.forEach { link ->
+                Row(Modifier.fillMaxWidth().clickable(enabled=!vm.busy) {
+                    vm.error=""
+                    when(link.target) {
+                        "重設偏好" -> vm.submit("config reset")
+                        "匯出報表" -> vm.submit("export csv")
+                        else -> vm.panel=link.target
+                    }
+                }.padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Label(link.title)
+                        Label(link.value,muted,13)
+                    }
+                    Label(link.key+" ›",mint,13)
+                }
+            }
+        }
+        Rule()
+        Label("cash.sh  v"+BuildConfig.VERSION_NAME+" · TWD",muted,13)
+    }
+}
+
+@Composable
+fun SettingForm(vm:CashModel,b:Book) {
+    val f=b.finance
+    var value by remember(vm.panel) { mutableStateOf(when(vm.panel) {
+        "單筆支出提醒" -> b.settings.limit.toString()
+        "預算警告" -> f.thresholds.joinToString(" ")
+        "帳務換日時間" -> f.cutoff
+        else -> ""
+    }) }
+    var second by remember(vm.panel) { mutableStateOf("") }
+    var income by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    fun apply(cmd:String) {
+        vm.error=""
+        vm.submit(cmd)
+    }
+    fun save(cmd:String,valid:Boolean=true) {
+        if(valid) apply(cmd) else vm.error="請檢查輸入格式"
+    }
+    when(vm.panel) {
+        "管理歷史" -> {
+            TextButton(onClick={vm.input=""; vm.panel="指令歷史"}) { Text("搜尋指令歷史") }
+            TextButton(onClick={vm.ask("清除指令歷史","帳目與復原紀錄會保留") {
+                vm.submit("history clear"); vm.panel=""
+            }}) { Text("清除指令歷史",color=coral) }
+            return
+        }
+        "單筆支出提醒" -> Field("超過多少元時提醒",value,true){value=it}
+        "預算警告" -> Field("警告百分比，以空格分隔",value){value=it}
+        "帳務換日時間" -> Field("每日換日時間 HH:mm",value){value=it}
+        "資產校正" -> {
+            Label("目前資產 "+b.assets.money())
+            Field("校正後資產",value,true){value=it}
+            Field("原因（選填）",second){second=it}
+        }
+        "定期與預定收支" -> {
+            Label(b.planList(vm.day),muted,13)
+            Label("新增範例：每月28日 Netflix 320")
+            Field("排程內容",value){value=it}
+            Button(enabled=!vm.busy && value.isNotBlank(),onClick={apply("sub add "+value.trim())}){Text("Add")}
+            Field("現有排程編號",second,true){second=it}
+            if(second.toIntOrNull() in 1..f.plans.size && !vm.busy) {
+                Chips(listOf("Pause","Resume","Skip","Remove","Edit")) { action ->
+                    when(action) {
+                        "Edit" -> save("sub edit $second "+value.trim(),value.isNotBlank())
+                        "Remove" -> apply("sub rm $second")
+                        else -> apply("sub "+action.lowercase()+" "+second)
+                    }
+                }
+            }
+            return
+        }
+        "收支分類","分類規則","指令別名" -> {
+            val category=vm.panel=="收支分類"
+            val alias=vm.panel=="指令別名"
+            if(!alias) Chips(listOf(if(income) "支出" else "● 支出",if(income) "● 收入" else "收入")) { income=it.endsWith("收入") }
+            val prefix=if(income) "+" else "-"
+            if(category) Chips(b.categories(income)) { value=it }
+            else {
+                val entries=if(alias) b.aliases else b.rules.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.drop(1) }
+                Chips(entries.keys.sorted()) { value=it; second=entries[it].orEmpty() }
+                TextButton(onClick={removing=!removing}) { Text(if(removing) "改為新增或更新" else "改為移除") }
+            }
+            Field(if(category) "分類名稱" else if(alias) "別名" else "品項",value){value=it}
+            if(!removing) Field(if(category) "替代名稱（留白即新增）" else if(alias) "展開指令" else "分類",second){second=it}
+        }
+    }
+    Button(enabled=!vm.busy && value.isNotBlank(),onClick={
+        val v=value.trim()
+        val other=second.trim()
+        val sign=if(income) "+" else "-"
+        val single=v.none { it.isWhitespace() } && !v.startsWith("+")
+        when(vm.panel) {
+            "單筆支出提醒" -> apply("limit $v")
+            "預算警告" -> save("budget warn $v",v.split(Regex("""\s+""")).all { it.toIntOrNull() in 1..1000 })
+            "帳務換日時間" -> save("cutoff $v",v.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")))
+            "資產校正" -> apply("asset set $v $other")
+            "收支分類" -> save(if(other.isBlank()) "cat add $sign $v" else "cat mv $sign $v $other",single && other.none { it.isWhitespace() })
+            "分類規則" -> {
+                val item=if(income) "+$v" else v
+                save(if(removing) "rule rm $item" else "rule add $item $other",single && (removing || other.isNotEmpty() && other.none { it.isWhitespace() }))
+            }
+            "指令別名" -> save(if(removing) "unalias $v" else "alias $v $other",single && (removing || other.isNotBlank()))
+        }
+    }) { Text(if(removing) "Remove" else "Save") }
+}

@@ -1,0 +1,121 @@
+package dev.teriri.ledger
+
+import android.app.*
+import android.appwidget.*
+import android.content.*
+import android.content.pm.*
+import android.graphics.drawable.Icon
+import android.os.Bundle
+import android.widget.RemoteViews
+import androidx.compose.runtime.*
+import androidx.compose.material3.*
+import java.time.*
+
+fun Context.route(key:String)=Intent(this,MainActivity::class.java).setAction("cash.$key")
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+fun Context.installActions() {
+    val shortcuts=getSystemService(ShortcutManager::class.java)
+    val actions=linkedMapOf("quick" to "快速記帳","today" to "今日明細","month" to "本月統計","sub" to "定期扣款")
+    if(shortcuts.dynamicShortcuts.map { it.id }.toSet()!=actions.keys) runCatching {
+        shortcuts.dynamicShortcuts=actions.map { (id,title) ->
+            ShortcutInfo.Builder(this,id).setShortLabel(title).setIntent(route(id))
+                .setIcon(Icon.createWithResource(this,R.mipmap.ic_launcher)).build()
+        }
+    }
+}
+
+fun CashModel.quick(text:String="") {
+    val current=book ?: return
+    val raw=text.take(256).trim()
+    val row=if(raw.isNotBlank()) runCatching { datedEntry(raw,current,day) }.getOrNull() else null
+    startQuick(row ?: Entry("",1,false,"","",raw,LocalDateTime.now().toString(),current.settings.ledgerId,date=day.toString()))
+}
+
+fun Context.shortcutIntent(key:String)=PendingIntent.getActivity(this,0,route(key),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+class TerminalWidget:AppWidgetProvider() {
+    override fun onUpdate(context:Context,manager:AppWidgetManager,ids:IntArray) {
+        val pending=goAsync()
+        Thread {
+            try {
+                if(context.getDatabasePath("cash.db").exists()) {
+                    val db=openLedger(context)
+                    try { context.drawWidgets(db.load()) } finally { db.close() }
+                } else context.drawWidgets(null)
+            } finally { pending.finish() }
+        }.start()
+    }
+    override fun onAppWidgetOptionsChanged(context:Context,manager:AppWidgetManager,id:Int,options:Bundle) {
+        onUpdate(context,manager,intArrayOf(id))
+    }
+}
+
+fun Context.drawWidgets(book:Book?) {
+    val manager=AppWidgetManager.getInstance(this)
+    val ids=manager.getAppWidgetIds(ComponentName(this,TerminalWidget::class.java))
+    if(ids.isEmpty()) return
+    val day=book?.finance?.today()
+    val show=book!=null && privacy.getBoolean("amounts",false) && privacy.getString("mode","off")=="off"
+    val sum=if(show) book!!.summary(day!!) else null
+    ids.forEach { id ->
+        val h=manager.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        val views=RemoteViews(packageName,R.layout.terminal_widget)
+        val lines=buildString {
+            append(">_ 今日  "+(sum?.today?.money() ?: "•••"))
+            if(h>=90) append("\n本月  "+if(sum==null) "•••" else sum.income.money()+" / "+sum.expense.money())
+            if(h>=160) append("\n資產  "+(sum?.assets?.money() ?: "•••")+"\n$ cash.sh")
+        }
+        views.setTextViewText(R.id.overview,lines)
+        views.setOnClickPendingIntent(R.id.overview,shortcutIntent("today"))
+        views.setOnClickPendingIntent(R.id.quick,shortcutIntent("quick"))
+        manager.updateAppWidget(id,views)
+    }
+}
+
+fun Context.remind(book:Book) {
+    val manager=getSystemService(NotificationManager::class.java)
+    val settings=privacy
+    if(!settings.getBoolean("pinNotice",false)) manager.cancel(5)
+    if(!manager.areNotificationsEnabled()) return
+    val day=book.finance.today().toString()
+    val time=settings.getString("daily","").orEmpty()
+    val due=time.isNotBlank() && LocalTime.now()>=LocalTime.parse(time) && settings.getString("sent","")!=day &&
+        day !in book.finance.noSpend && (settings.getBoolean("always",false) || book.entries.none { it.date==day && !it.recurring })
+    fun post(id:Int,title:String,pin:Boolean) {
+        val channel=if(pin) "quick" else "daily"
+        manager.createNotificationChannel(NotificationChannel(channel,title,if(pin) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT))
+        val notice=Notification.Builder(this,channel).setContentTitle("cash.sh · $title")
+            .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentIntent(shortcutIntent("quick"))
+            .setOnlyAlertOnce(true).setOngoing(pin).setAutoCancel(!pin).build()
+        runCatching { manager.notify(id,notice) }.onSuccess { if(!pin) settings.edit().putString("sent",day).apply() }
+    }
+    if(due) post(4,"今天記帳了嗎？",false)
+    if(settings.getBoolean("pinNotice",false)) post(5,"快速記帳",true)
+}
+
+@Composable
+fun AndroidPanel(vm:CashModel,permission:()->Unit) {
+    val ctx=LocalHost.current
+    val p=ctx.privacy
+    var time by remember { mutableStateOf(p.getString("daily","").orEmpty()) }
+    var pin by remember { mutableStateOf(p.getBoolean("pinNotice",false)) }
+    var amounts by remember { mutableStateOf(p.getBoolean("amounts",false)) }
+    var always by remember { mutableStateOf(p.getBoolean("always",false)) }
+    var again by remember { mutableStateOf(p.getBoolean("again",false)) }
+    var detail by remember { mutableIntStateOf(p.getInt("detail",1)) }
+    Field("每日提醒 HH:mm（留白停用）",time){time=it}
+    Label("背景提醒依系統排程，可能延遲。",muted,13)
+    TextButton(onClick={always=!always}) { Text(if(always) "每天提醒" else "尚未記帳才提醒") }
+    TextButton(onClick={pin=!pin}) { Text("常駐通知："+if(pin) "開" else "關") }
+    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+listOf("隱藏","品項","品項及金額")[detail]) }
+    TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
+    TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
+    Button(enabled=time.isEmpty() || time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")),onClick={
+        p.edit().putString("daily",time).putBoolean("always",always).putBoolean("pinNotice",pin)
+            .putInt("detail",detail).putBoolean("again",again).putBoolean("amounts",amounts).apply()
+        vm.panel=""
+        if(time.isNotBlank() || pin) permission()
+        vm.refresh()
+    }) { Text("Save") }
+}

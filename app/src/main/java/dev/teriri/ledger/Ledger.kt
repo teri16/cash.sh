@@ -35,6 +35,8 @@ data class Entry(
     val ledgerId: String,
     val currency: String = "TWD",
     val date: String = time.take(10),
+    val refundOf:String?=null, val scheduleKey:String?=null,
+    @androidx.room.ColumnInfo(defaultValue="0") val recurring:Boolean=false,
     @PrimaryKey val id: String = UUID.randomUUID().toString()
 ) {
     val delta get() = if (income) amount else -amount
@@ -43,8 +45,8 @@ data class Entry(
 @Serializable
 data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), val version: Int = 1,
                 val aliases: Map<String,String> = emptyMap(),
-                val rules: Map<String,String> = emptyMap(), val toolbar:List<String> = emptyList()) {
-    val assets get() = entries.fold(settings.opening) { sum, e -> Math.addExact(sum, e.delta) }
+                val rules: Map<String,String> = emptyMap(), val toolbar:List<String> = emptyList(), val finance:Finance=Finance()) {
+    val assets get() = entries.fold(finance.corrections.fold(settings.opening) { sum, a -> Math.addExact(sum,a.delta) }) { sum, e -> Math.addExact(sum, e.delta) }
 
     fun validate() {
         val s = settings
@@ -54,7 +56,7 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         checkInput(toolbar.size<=availableKeys.size && toolbar.all { it in availableKeys }, "快捷列設定無效")
         checkInput(rules.all { it.key.length in 2..65 && it.value.length in 1..32 }, "分類規則無效")
         UUID.fromString(s.ledgerId)
-        checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value) }, "別名無效")
+        checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value,existing=true) }, "別名無效")
         checkInput(entries.size <= 500000 && entries.distinctBy { it.id }.size == entries.size, "帳目重複或過多")
         for (e in entries) {
             UUID.fromString(e.id)
@@ -65,19 +67,28 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
                 e.category.isNotBlank() && e.category.length <= 32 && e.note.length <= 256 &&
                 e.expression.length <= 128, "帳目格式或金額無效")
         }
+        finance.validate()
+        val scheduled=entries.mapNotNull { it.scheduleKey }
+        checkInput(scheduled.toSet().size==scheduled.size && scheduled.all { it in finance.handled },"預定交易重複或未結算")
+        val indexed=entries.associateBy { it.id }
+        entries.filter { it.refundOf!=null }.groupBy { it.refundOf }.forEach { (id,refunds) ->
+            val original=indexed[id]
+            checkInput(original!=null && !original.income && refunds.all { it.income } &&
+                refunds.sumOf { it.amount }<=original.amount,"請先處理關聯退款")
+        }
         checkInput(assets >= 0, "資產不足，交易未執行")
     }
 
     fun summary(day: LocalDate): Summary {
         val month = YearMonth.from(day).toString()
         val rows = entries.filter { it.date.startsWith(month) }
-        return Summary(assets, rows.filter { it.income }.sumOf { it.amount },
-            rows.filterNot { it.income }.sumOf { it.amount },
-            rows.filter { it.date == day.toString() && !it.income }.sumOf { it.amount })
+        return Summary(assets,rows.sumOf { it.netIncome },rows.sumOf { it.netExpense },
+            rows.filter { it.date==day.toString() && !it.recurring }.sumOf { it.netExpense },
+            rows.filter { it.date==day.toString() && it.recurring }.sumOf { it.netExpense })
     }
 }
 
-data class Summary(val assets: Long, val income: Long, val expense: Long, val today: Long)
+data class Summary(val assets: Long, val income: Long, val expense: Long, val today: Long,val scheduled:Long=0)
 
 val expenseCategories = listOf("餐飲","交通","生活","購物","娛樂","訂閱","醫療","教育","旅行","人情","其他")
 val incomeCategories = listOf("薪資","獎金","利息","其他")
@@ -86,12 +97,32 @@ private val known = mapOf("早餐" to "餐飲", "午餐" to "餐飲", "晚餐" t
     "加油" to "交通", "捷運" to "交通", "薪水" to "薪資")
 
 fun Book.suggest(item: String, income: Boolean): String {
-    val matches = entries.asReversed().filter { it.income == income }
-    val options = if (income) incomeCategories else expenseCategories
+    val matches = entries.asReversed().asSequence().filter { it.income == income }
+    val options = if (income) finance.prefs.incomeOptions else finance.prefs.categories
     val prefix=if(income) "+" else "-"
     return rules[prefix+item] ?: matches.firstOrNull { it.item == item }?.category
         ?: known[item]?.takeIf { it in options }
         ?: rules.entries.filter { it.key.startsWith(prefix) && item.contains(it.key.drop(1)) }.maxByOrNull { it.key.length }?.value
         ?: matches.firstOrNull { item.contains(it.item) }?.category
         ?: known.entries.firstOrNull { it.value in options && item.contains(it.key) }?.value.orEmpty()
+}
+
+fun Book.categories(income:Boolean):List<String> {
+    val base=if(income) finance.prefs.incomeOptions else finance.prefs.categories
+    return (base+entries.filter { it.income==income }.map { it.category }+
+        finance.plans.filter { it.income==income }.map { it.category }+
+        rules.filterKeys { it.startsWith(if(income) "+" else "-") }.values).distinct()
+}
+
+fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
+    val options=categories(income)
+    checkInput(from in options && from!=to && to.isNotBlank() && to.length<=32,"請指定原分類與不同的替代分類")
+    val moved=options.map { if(it==from) to else it }.distinct()
+    val prefs=if(income) finance.prefs.copy(incomeOptions=moved) else finance.prefs.copy(categories=moved)
+    val updated=entries.map { if(it.income==income && it.category==from) it.copy(category=to) else it }
+    val plans=finance.plans.map { if(it.income==income && it.category==from) it.copy(category=to) else it }
+    val learned=rules.mapValues { (key,value) ->
+        if(key.startsWith(if(income) "+" else "-") && value==from) to else value
+    }
+    return copy(entries=updated,rules=learned,finance=finance.copy(prefs=prefs,plans=plans)).also { it.validate() }
 }

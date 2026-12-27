@@ -1,0 +1,179 @@
+package dev.teriri.ledger
+
+import java.time.*
+import java.util.UUID
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Adjustment(val date:String, val delta:Long, val note:String, val id:String = UUID.randomUUID().toString())
+
+@Serializable
+data class Schedule(
+    val item:String, val amount:Long?, val income:Boolean, val category:String,
+    val start:String, val unit:String, val step:Int=1, val anchor:Int=0,
+    val end:String?=null, val automatic:Boolean=true, val lead:Int=1, val note:String="",
+    val id:String=UUID.randomUUID().toString(), val paused:Boolean=false,
+    val resumeOn:String?=null, val cancelled:Boolean=false
+) {
+    fun validate() {
+        UUID.fromString(id)
+        checkInput(unit in listOf("once","day","week","month","year") && step in 1..365 &&
+            anchor in 0..31 && lead in 0..365 && item.isNotBlank() && item.length<=64 &&
+            category.isNotBlank() && category.length<=32 && note.length<=256 &&
+            (amount==null || amount in 1..MAX_AMOUNT),"排程資料有誤")
+        val first=LocalDate.parse(start)
+        checkInput(end==null || LocalDate.parse(end)>=first,"結束日不得早於開始日")
+        resumeOn?.let { LocalDate.parse(it) }
+    }
+
+    fun dates(from:LocalDate, through:LocalDate):Sequence<LocalDate> = sequence {
+        if(paused || cancelled) return@sequence
+        val first=LocalDate.parse(start)
+        val min=maxOf(from,first,resumeOn?.let { LocalDate.parse(it) } ?: first)
+        val last=minOf(through,end?.let { LocalDate.parse(it) } ?: through)
+        if(last<min) return@sequence
+        if(unit=="once") { if(first in min..last) yield(first); return@sequence }
+        val interval=when(unit) {
+            "day" -> java.time.temporal.ChronoUnit.DAYS
+            "week" -> java.time.temporal.ChronoUnit.WEEKS
+            "month" -> java.time.temporal.ChronoUnit.MONTHS
+            else -> java.time.temporal.ChronoUnit.YEARS
+        }
+        var offset=(interval.between(first,min)/step).coerceAtLeast(0)*step
+        while(true) {
+            val base=first.plus(offset,interval)
+            val due=if(unit=="month"||unit=="year") base.withDayOfMonth(
+                (anchor.takeIf { it>0 } ?: first.dayOfMonth).coerceAtMost(base.lengthOfMonth())) else base
+            if(due>last) break
+            if(due>=min) yield(due)
+            offset+=step
+        }
+    }
+    fun text() = item+"  "+(if(income) "+" else "−")+(amount?.money() ?: "?")
+}
+
+@Serializable
+data class Finance(
+    val plans:List<Schedule> = emptyList(),
+    val handled:Set<String> = emptySet(),
+    val waiting:Map<String,String> = emptyMap(),
+    val corrections:List<Adjustment> = emptyList(),
+    val budgets:Map<String,Long?> = emptyMap(),
+    val thresholds:List<Int> = listOf(70,90,100),
+    val warned:Set<String> = emptySet(),
+    val cutoff:String="00:00",
+    val reminded:Set<String> = emptySet(),
+    val lastReport:String="",
+    val noSpend:Set<String> = emptySet(),
+    val prefs:Prefs=Prefs()
+) {
+    fun today(now:LocalDateTime=LocalDateTime.now()):LocalDate =
+        now.toLocalDate().minusDays(if(now.toLocalTime()<LocalTime.parse(cutoff)) 1 else 0)
+
+    fun validate() {
+        prefs.validate()
+        LocalTime.parse(cutoff)
+        plans.forEach { it.validate() }
+        checkInput(plans.distinctBy { it.id }.size==plans.size && plans.size<=1000,"排程重複或過多")
+        noSpend.forEach { LocalDate.parse(it) }
+        checkInput(corrections.distinctBy { it.id }.size==corrections.size,"資產校正重複")
+        corrections.forEach { LocalDate.parse(it.date); UUID.fromString(it.id) }
+        budgets.forEach { (m,v) -> YearMonth.parse(m); checkInput(v==null || v in 1..MAX_AMOUNT,"預算不正確") }
+        checkInput(thresholds.all { it in 1..1000 },"警告比例不正確")
+    }
+}
+
+data class Due(val rule:Schedule,val date:LocalDate) {
+    val key get()=rule.id+"@"+date
+    fun entry(book:Book,amount:Long):Entry {
+        val at=date.atStartOfDay().toString()
+        return Entry(rule.item,amount,rule.income,rule.category,amount.toString(),rule.note,at,
+            book.settings.ledgerId,scheduleKey=key,recurring=rule.unit!="once")
+    }
+}
+
+fun Book.budget(day:LocalDate):Long? {
+    val key=finance.budgets.keys.filter { it<=YearMonth.from(day).toString() }.maxOrNull()
+    return if(key==null) settings.budget else finance.budgets[key]
+}
+
+fun Book.due(from:LocalDate,through:LocalDate):List<Due> = finance.plans.flatMap { plan ->
+    plan.dates(from,through).map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
+}.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
+
+fun Book.reserved(day:LocalDate) = due(day.withDayOfMonth(1),YearMonth.from(day).atEndOfMonth())
+    .filter { !it.rule.income && it.rule.unit!="once" }.sumOf { it.rule.amount ?: 0L }
+
+fun Book.outstanding(today:LocalDate):List<Due> {
+    val active=finance.plans.filter { !it.paused && !it.cancelled }
+    val oldest=active.minOfOrNull { LocalDate.parse(it.start) } ?: return emptyList()
+    return due(oldest,today.plusYears(1)).groupBy { it.rule.id }.values.flatMap { list ->
+        list.filter { it.date<=today } + list.filter { it.date>today }.take(1)
+    }.sortedBy { it.date }
+}
+
+data class Posting(val book:Book,val added:List<Entry>,val pending:List<Due>)
+
+fun Book.settle(day:LocalDate):Posting {
+    var balance=assets
+    val posted=mutableListOf<Entry>()
+    val pending=mutableListOf<Due>()
+    val waiting=finance.waiting.toMutableMap()
+    val handled=finance.handled.toMutableSet()
+    if(finance.plans.isEmpty()) return Posting(this,emptyList(),emptyList())
+    val start=finance.plans.minOfOrNull { LocalDate.parse(it.start) } ?: day
+    for(due in due(start,day)) {
+        val rule=due.rule
+        if(due.key in waiting) continue
+        val reason=when {
+            rule.amount==null -> "待輸入金額"
+            !rule.automatic -> "待確認"
+            !rule.income && balance<rule.amount -> "資產不足"
+            else -> null
+        }
+        if(reason!=null) {
+            waiting[due.key]=reason
+            pending.add(due)
+        } else {
+            val entry=due.entry(this,requireNotNull(rule.amount))
+            balance=Math.addExact(balance,entry.delta)
+            posted.add(entry)
+            handled.add(due.key)
+        }
+    }
+    val next=copy(entries=entries+posted,finance=finance.copy(waiting=waiting,handled=handled))
+    return Posting(next,posted,pending)
+}
+
+fun Book.pay(due:Due,amount:Long?,skip:Boolean=false):Book {
+    checkInput(due.key !in finance.handled,"本期已處理")
+    val f=finance.copy(handled=finance.handled+due.key,waiting=finance.waiting-due.key)
+    if(skip) return copy(finance=f)
+    val value=requireNotNull(amount ?: due.rule.amount) { "浮動扣款請輸入實際金額" }
+    return copy(entries=entries+due.entry(this,value),finance=f).also { it.validate() }
+}
+
+fun Book.refund(row:Entry,value:Long,day:LocalDate):Entry {
+    checkInput(!row.income && value>0 && value<=row.amount-entries.filter { it.refundOf==row.id }.sumOf { it.amount },
+        "退款不得超過剩餘支出")
+    return Entry(row.item,value,true,row.category,value.toString(),"退款",day.atTime(LocalTime.now()).toString(),
+        settings.ledgerId,refundOf=row.id,recurring=row.recurring)
+}
+
+val Entry.netExpense get()=if(refundOf!=null) -amount else if(!income) amount else 0L
+val Entry.netIncome get()=if(income && refundOf==null) amount else 0L
+
+fun Book.adjust(target:Long,day:LocalDate,note:String):Book {
+    checkInput(target in 0..MAX_AMOUNT,"請輸入非負資產")
+    val change=Adjustment(day.toString(),target-assets,note)
+    return copy(finance=finance.copy(corrections=finance.corrections+change))
+}
+
+fun Book.alerts(day:LocalDate):Pair<Book,List<String>> {
+    val max=budget(day) ?: return this to emptyList()
+    val spent=summary(day).expense+reserved(day)
+    val month=YearMonth.from(day)
+    val new=finance.thresholds.filter { spent.toDouble()/max*100>=it && "$month/$it" !in finance.warned }
+    val f=finance.copy(warned=finance.warned+new.map { "$month/$it" })
+    return copy(finance=f) to new.map { "! 預算已達 $it% · 餘額 "+(max-spent).money() }
+}
