@@ -70,7 +70,8 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
         "compare" -> {
             checkInput(YearMonth.from(span.start)==YearMonth.from(span.end),"月份比較請輸入 stat compare 2026/12")
             val prev=YearMonth.from(span.start).minusMonths(1)
-            val other=Period(prev.atDay(1),if("--full" in args) prev.atEndOfMonth() else prev.atDay(minOf(prev.lengthOfMonth(),span.end.dayOfMonth)))
+            val other=if("--full" in args) Period(prev.atDay(1),prev.atEndOfMonth())
+                else Period(span.start.minusMonths(1),span.end.minusMonths(1))
             val previous=subset.filter(other::includes)
             lines.add("比較基準  ${other.start} ~ ${other.end}")
             val prior=previous.sumOf(Entry::netExpense)
@@ -104,20 +105,24 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             val start=settings.opening+entries.filter { it.date<span.start.toString() }.sumOf(Entry::delta)+
                 finance.corrections.filter { it.date<span.start.toString() }.sumOf { it.delta }
             val changes=finance.corrections.filter { it.date>=span.start.toString() && it.date<=span.end.toString() }.sumOf { it.delta }
+            if(subset.size!=entries.size) lines.add("資產依全帳本計算")
             line("期初資產",start)
             line("資產校正",changes)
-            line("期末資產",start+changes+rows.sumOf(Entry::delta))
+            line("期末資產",start+changes+entries.filter(span::includes).sumOf(Entry::delta))
         }
         "trend" -> {
             val daily=span.days<=31
             val values=linkedMapOf<String,Long>()
             var date=span.start
-            while(date<=span.end && values.size<120) {
+            checkInput(ChronoUnit.MONTHS.between(YearMonth.from(date),YearMonth.from(span.end))<1200,"請選擇 100 年內的區間")
+            val totals=rows.groupBy { it.date.take(if(daily) 10 else 7) }.mapValues { it.value.sumOf(Entry::netExpense) }
+            while(date<=span.end) {
                 val k=if(daily) date.toString() else YearMonth.from(date).toString()
-                values[k]=rows.filter { it.date.startsWith(k) }.sumOf(Entry::netExpense)
+                values[k]=totals[k] ?: 0L
                 date=if(daily) date.plusDays(1) else date.withDayOfMonth(1).plusMonths(1)
             }
-            values.forEach { (k,v) -> line(k+" "+bar(v,values.values.maxOrNull()?:0),v) }
+            val peak=values.values.maxOrNull() ?: 0L
+            values.forEach { (k,v) -> line(k+" "+bar(v,peak),v) }
         }
         else -> {
             line("日常支出",spent-regular)

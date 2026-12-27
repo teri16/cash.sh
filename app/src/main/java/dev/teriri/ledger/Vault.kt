@@ -1,9 +1,11 @@
 package dev.teriri.ledger
 
+import androidx.core.content.edit
+
 import android.content.Context
 import android.util.AtomicFile
 import android.provider.DocumentsContract
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree
 import androidx.compose.runtime.*
@@ -70,14 +72,14 @@ fun VaultPanel(vm:CashModel) {
         if(uri!=null) try {
             ctx.contentResolver.takePersistableUriPermission(uri,android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             external=uri.toString()
-            ctx.privacy.edit().putString("tree",external).apply()
+            ctx.privacy.edit { putString("tree",external) }
         } catch(_:Exception) { vm.error="無法保留該資料夾的讀寫權限" }
     }
     Label(ctx.privacy.getString("mirrorStatus","").orEmpty(),muted,13)
     TextButton(onClick={picker.launch(null)}) { Text(if(external==null) "另存至指定資料夾" else "變更外部資料夾") }
     if(external!=null) {
-        Label(Uri.parse(external).lastPathSegment.orEmpty(),muted,13)
-        TextButton(onClick={external=null;ctx.privacy.edit().remove("tree").remove("mirrorStatus").apply()}) { Text("停止外部備份") }
+        Label(external.orEmpty().toUri().lastPathSegment.orEmpty(),muted,13)
+        TextButton(onClick={external=null;ctx.privacy.edit { remove("tree").remove("mirrorStatus") }}) { Text("停止外部備份") }
     }
     Label(if(enabled) "自動備份已啟用" else "自動備份尚未啟用",mint)
     Label("加密版本儲存在 App 內，解除安裝將一併移除。請另用 backup 存到外部或 Drive。",muted,13)
@@ -120,7 +122,7 @@ fun MergePanel(vm:CashModel,remote:Book,safety:String?,valid:Boolean) {
 
 private fun mirror(ctx:Context,data:ByteArray,now:Long,keep:Int) {
     val prefs=ctx.privacy
-    val tree=Uri.parse(prefs.getString("tree",null) ?: return)
+    val tree=prefs.getString("tree",null)?.toUri() ?: return
     val resolver=ctx.contentResolver
     val parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
     val result=runCatching {
@@ -140,10 +142,10 @@ private fun mirror(ctx:Context,data:ByteArray,now:Long,keep:Int) {
         }
         val key="files:$tree"
         val files=listOf(uri.toString())+prefs.getString(key,"").orEmpty().lines().filter { it.isNotBlank() }
-        files.drop(keep).forEach { runCatching { DocumentsContract.deleteDocument(resolver,Uri.parse(it)) } }
-        prefs.edit().putString(key,files.take(keep).joinToString("\n")).apply()
+        files.drop(keep).forEach { runCatching { DocumentsContract.deleteDocument(resolver,it.toUri()) } }
+        prefs.edit { putString(key,files.take(keep).joinToString("\n")) }
     }
-    prefs.edit().putString("mirrorStatus",if(result.isSuccess) "外部備份已驗證" else "外部備份失敗，請重新選擇資料夾").apply()
+    prefs.edit { putString("mirrorStatus",if(result.isSuccess) "外部備份已驗證" else "外部備份失敗，請重新選擇資料夾") }
 }
 
 fun Context.beforeRestore(book:Book,password:String) {

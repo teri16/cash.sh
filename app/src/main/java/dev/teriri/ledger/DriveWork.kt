@@ -1,6 +1,9 @@
 package dev.teriri.ledger
 
 import android.content.Context
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import androidx.work.*
 import com.google.android.gms.auth.api.identity.*
 import com.google.android.gms.common.api.Scope
@@ -17,9 +20,11 @@ internal const val DRIVE_JOB="cash-drive-auto"
 @Serializable
 internal data class DriveSettings(
     val account:String="",val email:String="",val password:String="",val days:Int=7,val keep:Int=5,
-    val success:Long=0,val status:String="",val revision:String=""
+    val success:Long=0,val status:String="",val revision:String="",val failed:Boolean=false
 ) {
     val enabled get()=password.isNotEmpty() && account.isNotEmpty()
+    fun result(message:String,verified:Boolean,now:Long)=copy(status=message,failed=!verified,
+        success=if(verified) now else success)
     fun due(now:Long)=enabled && (success==0L || now-success>=days*86400000L)
 }
 
@@ -28,7 +33,20 @@ internal fun LedgerDb.saveCloud(value:DriveSettings) {
     require(value.days in 1..365 && value.keep in 1..50)
     journal().write(TerminalRecord("driveSettings",Json.encodeToString(value)))
 }
+internal fun Context.driveAlert(failed:Boolean) {
+    val manager=getSystemService(NotificationManager::class.java)
+    if(!failed) { manager.cancel(6); return }
+    if(!manager.areNotificationsEnabled()) return
+    manager.createNotificationChannel(NotificationChannel("backup","備份異常",NotificationManager.IMPORTANCE_DEFAULT))
+    val notice=Notification.Builder(this,"backup").setSmallIcon(android.R.drawable.stat_notify_error)
+        .setContentTitle("cash.sh · 雲端備份失敗").setContentText("點選查看 Google Drive 設定")
+        .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(shortcutIntent("cloud"))
+        .setOnlyAlertOnce(true).setAutoCancel(true).build()
+    runCatching { manager.notify(6,notice) }
+}
+
 internal fun Context.scheduleDrive(value:DriveSettings) {
+    if(!value.enabled || !value.failed) driveAlert(false)
     val manager=WorkManager.getInstance(this)
     if(!value.enabled) { manager.cancelUniqueWork(DRIVE_JOB); return }
     val work=PeriodicWorkRequestBuilder<DriveWorker>(1,TimeUnit.HOURS)
@@ -64,16 +82,22 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
             val settings=db.cloud()
             if(!settings.due(System.currentTimeMillis())) return Result.success()
             fun active()=!isStopped && db.cloud().revision==settings.revision && db.cloud().enabled
-            fun record(status:String,success:Boolean=false)=db.runInTransaction {
-                if(active()) db.saveCloud(settings.copy(status=status,
-                    success=if(success) System.currentTimeMillis() else settings.success))
+            fun record(status:String,success:Boolean=false) {
+                var notify=false
+                db.runInTransaction {
+                    if(active()) {
+                        db.saveCloud(settings.result(status,success,System.currentTimeMillis()))
+                        notify=success || !settings.failed || settings.status!=status
+                    }
+                }
+                if(notify && active()) ctx.driveAlert(!success)
             }
             val token=try {
                 val auth=Tasks.await(Identity.getAuthorizationClient(ctx).authorize(driveRequest()),45,TimeUnit.SECONDS)
                 if(auth.hasResolution()) null else auth.accessToken
             } catch(_:Exception) { null }
             if(token==null) {
-                record("請開啟 drive 重新授權")
+                record("請至設定 → Google Drive 重新授權")
                 return Result.success()
             }
             try {

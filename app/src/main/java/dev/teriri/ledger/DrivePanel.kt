@@ -54,6 +54,7 @@ fun DrivePanel(vm:CashModel) {
     }
     suspend fun save(value:DriveSettings) {
         vm.driveDb { it.saveCloud(value) }
+        vm.cloudWarning=value.enabled && value.failed
         settings=value
         host.scheduleDrive(value)
     }
@@ -76,11 +77,13 @@ fun DrivePanel(vm:CashModel) {
             if(saved.account.isNotEmpty() && saved.account!=user.first) throw Reconnect()
             settings=saved.copy(account=user.first,email=user.second)
             if(saved.account.isEmpty()) save(settings)
+            else if(saved.enabled && saved.failed) host.scheduleDrive(saved)
             token=access
             versions=withContext(Dispatchers.IO){ api.versions() }
             status="已連結 · 共 ${versions.size} 份"
         }
     }
+    val notifications=rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
     val consent=rememberLauncherForActivityResult(StartIntentSenderForResult()) { result ->
         authorizing=false
         if(result.resultCode!=Activity.RESULT_OK) vm.error="已取消 Google 授權"
@@ -92,7 +95,7 @@ fun DrivePanel(vm:CashModel) {
         Label(settings.email)
         Label(if(settings.enabled) "自動備份 · 每 ${settings.days} 天，保留 ${settings.keep} 份" else "自動備份已關閉",blue,14)
         if(settings.success>0) Label("上次驗證 "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(settings.success)),muted,13)
-        if(settings.status.isNotBlank()) Label(settings.status,muted,13)
+        if(settings.status.isNotBlank()) Label(settings.status,if(settings.failed) amber else muted,13)
     }
     Button(enabled=ready,onClick={
         if(com.google.android.gms.common.GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(host)!=0) {
@@ -115,7 +118,7 @@ fun DrivePanel(vm:CashModel) {
     if(vm.error.isNotBlank()) Label(vm.error,coral,13)
     if(status.isNotBlank()) Label(status,mint,14)
     if(settings.enabled) TextButton(enabled=ready,onClick={
-        execute { save(settings.copy(password="",revision=UUID.randomUUID().toString(),status="已停止自動備份")) }
+        execute { save(settings.copy(password="",failed=false,revision=UUID.randomUUID().toString(),status="已停止自動備份")) }
     }) { Text("停止自動備份") }
     if(settings.account.isNotEmpty()) {
         TextButton(enabled=ready,onClick={confirm=!confirm}) { Text("解除本機連結") }
@@ -148,9 +151,13 @@ fun DrivePanel(vm:CashModel) {
         Field("保留自動版本（1–50 份）",keep,true){keep=it}
         Label("啟用後有網路時安排首次備份。驗證成功後，超出份數的同帳本自動版本會移到垃圾桶。",muted,13)
         Button(enabled=ready && valid && days.toIntOrNull() in 1..365 && keep.toIntOrNull() in 1..50,onClick={
-            val value=settings.copy(password=password,days=days.toInt(),keep=keep.toInt(),success=0,
+            val value=settings.copy(password=password,days=days.toInt(),keep=keep.toInt(),success=0,failed=false,
                 revision=UUID.randomUUID().toString(),status="等待背景備份")
-            execute { save(value); password=""; repeat="" }
+            execute {
+                save(value)
+                password=""; repeat=""
+                if(android.os.Build.VERSION.SDK_INT>=33) notifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
         }) { Text("啟用或更新自動備份") }
     }
     Label("選取版本以解密預覽",blue)

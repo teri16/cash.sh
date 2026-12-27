@@ -120,8 +120,8 @@ fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
     checkInput(from in options && from!=to && to.isNotBlank() && to.length<=32,"請指定原分類與不同的替代分類")
     val moved=options.map { if(it==from) to else it }.distinct()
     val prefs=if(income) finance.prefs.copy(incomeOptions=moved) else finance.prefs.copy(categories=moved)
-    val updated=entries.map { if(it.income==income && it.category==from) it.copy(category=to) else it }
-    val plans=finance.plans.map { if(it.income==income && it.category==from) it.copy(category=to) else it }
+    val updated=entries.map { if(it.income==income && it.category==from) it.copy(category=to,item=if(it.item==from) "" else it.item) else it }
+    val plans=finance.plans.map { if(it.income==income && it.category==from) it.copy(category=to,item=if(it.item==from) to else it.item) else it }
     val learned=rules.mapValues { (key,value) ->
         if(key.startsWith(if(income) "+" else "-") && value==from) to else value
     }

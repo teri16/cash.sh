@@ -76,6 +76,7 @@ class MainActivity : ComponentActivity() {
                                     "cash.quick" -> model.quick()
                                     "cash.today" -> model.submit("ls")
                                     "cash.month" -> model.submit("stat")
+                                    "cash.cloud" -> { model.settingsOpen=true; model.panel="Google Drive" }
                                     "cash.sub" -> model.submit("sub")
                                     android.content.Intent.ACTION_SEND -> model.quick(runCatching { request.getCharSequenceExtra(android.content.Intent.EXTRA_TEXT)?.take(256)?.toString() }.getOrNull().orEmpty())
                                 }
@@ -132,7 +133,6 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val focus=remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { if(prefs.keyboard) focus.requestFocus() }
     val summary = remember(book,vm.day) { book.summary(vm.day) }
-    val next=remember(book,vm.day) { book.outstanding(vm.day).firstOrNull { !it.rule.income } }
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = remember(book,vm.day,vm.filter) { vm.rows }
     val scroll = rememberLazyListState()
@@ -182,8 +182,12 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                     String.format(Locale.TAIWAN,"%.1f%%",usage*100), tint,13)
             }
         }
-        if(next!=null) Label("下次扣款  "+next.date.toString().takeLast(5)+"  "+next.rule.text(),blue,14,Modifier.clickable { vm.submit("sub next") })
     }
+    RecurringOverview(vm,book)
+    if(vm.cloudWarning) Label("! 雲端備份失敗 · 查看設定",amber,14,Modifier.clickable {
+        vm.settingsOpen=true
+        vm.panel="Google Drive"
+    })
     Rule()
     LazyColumn(Modifier.weight(1f).fillMaxWidth().pointerInput(prefs) {
         if(prefs.zoom) awaitEachGesture {

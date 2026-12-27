@@ -1,5 +1,7 @@
 package dev.teriri.ledger
 
+import androidx.core.content.edit
+
 import android.app.*
 import android.appwidget.*
 import android.content.*
@@ -73,14 +75,20 @@ fun Context.drawWidgets(book:Book?) {
     }
 }
 
+fun Finance.reminderAt(day:LocalDate,time:LocalTime):LocalDateTime =
+    day.plusDays(if(time<LocalTime.parse(cutoff)) 1 else 0).atTime(time)
+
+@Synchronized
 fun Context.remind(book:Book) {
     val manager=getSystemService(NotificationManager::class.java)
     val settings=privacy
     if(!settings.getBoolean("pinNotice",false)) manager.cancel(5)
     if(!manager.areNotificationsEnabled()) return
-    val day=book.finance.today().toString()
+    val now=LocalDateTime.now()
+    val ledgerDay=book.finance.today(now)
+    val day=ledgerDay.toString()
     val time=settings.getString("daily","").orEmpty()
-    val due=time.isNotBlank() && LocalTime.now()>=LocalTime.parse(time) && settings.getString("sent","")!=day &&
+    val due=time.isNotBlank() && now>=book.finance.reminderAt(ledgerDay,LocalTime.parse(time)) && settings.getString("sent","")!=day &&
         day !in book.finance.noSpend && (settings.getBoolean("always",false) || book.entries.none { it.date==day && !it.recurring })
     fun post(id:Int,title:String,pin:Boolean) {
         val channel=if(pin) "quick" else "daily"
@@ -88,7 +96,7 @@ fun Context.remind(book:Book) {
         val notice=Notification.Builder(this,channel).setContentTitle("cash.sh · $title")
             .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentIntent(shortcutIntent("quick"))
             .setOnlyAlertOnce(true).setOngoing(pin).setAutoCancel(!pin).build()
-        runCatching { manager.notify(id,notice) }.onSuccess { if(!pin) settings.edit().putString("sent",day).apply() }
+        runCatching { manager.notify(id,notice) }.onSuccess { if(!pin) settings.edit { putString("sent",day) } }
     }
     if(due) post(4,"今天記帳了嗎？",false)
     if(settings.getBoolean("pinNotice",false)) post(5,"快速記帳",true)
@@ -112,8 +120,9 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
     TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
     TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
     Button(enabled=time.isEmpty() || time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")),onClick={
-        p.edit().putString("daily",time).putBoolean("always",always).putBoolean("pinNotice",pin)
-            .putInt("detail",detail).putBoolean("again",again).putBoolean("amounts",amounts).apply()
+        p.edit { putString("daily",time).putBoolean("always",always).putBoolean("pinNotice",pin)
+            .putInt("detail",detail).putBoolean("again",again).putBoolean("amounts",amounts) }
+        scheduleDaily(ctx)
         vm.panel=""
         if(time.isNotBlank() || pin) permission()
         vm.refresh()

@@ -1,5 +1,7 @@
 package dev.teriri.ledger
 
+import androidx.core.content.edit
+
 import android.content.Context
 import android.hardware.biometrics.BiometricPrompt
 import android.os.CancellationSignal
@@ -51,8 +53,8 @@ fun PrivacyPanel(vm:CashModel) {
     var busy by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     fun save(mode:String,key:String="") {
-        store.edit().putString("mode",mode).putString("pin",key).putInt("timeout",timeout)
-            .putBoolean("secure",secure).putBoolean("recent",recent).apply()
+        store.edit { putString("mode",mode).putString("pin",key).putInt("timeout",timeout)
+            .putBoolean("secure",secure).putBoolean("recent",recent) }
         host.protect()
         host.drawWidgets(vm.book)
         vm.panel=""
@@ -103,7 +105,7 @@ fun Unlock(host:MainActivity) {
                             MessageDigest.isEqual(key.copyOfRange(16,key.size),hashPin(pin,key.copyOf(16)))
                         }
                         val fails=if(ok) 0 else store.getInt("fails",0)+1
-                        store.edit().putInt("fails",fails).putLong("until",if(fails>=5) System.currentTimeMillis()+30000 else 0).apply()
+                        store.edit { putInt("fails",fails).putLong("until",if(fails>=5) System.currentTimeMillis()+30000 else 0) }
                         if(ok) host.locked=false else error="PIN 錯誤"
                         pin=""
                         busy=false

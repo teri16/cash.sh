@@ -66,7 +66,7 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
     if(floating) body=body.replace("?","1")
     val row=parseEntry(body,book)
     val category=row.category.ifBlank { if(row.item in listOf("Netflix","ChatGPT","Spotify")) "訂閱" else "其他" }
-    return Schedule(row.item,if(floating) null else row.amount,row.income,category,first.toString(),
+    return Schedule(row.item.ifBlank { category },if(floating) null else row.amount,row.income,category,first.toString(),
         unit,interval,anchor,args.firstOrNull { it.startsWith("end=") }?.drop(4),
         !floating && "manual" !in args,args.firstOrNull { it.startsWith("lead=") }?.drop(5)?.toInt() ?: 1,
         row.note).also { it.validate() }
@@ -98,6 +98,18 @@ fun Book.planList(day:LocalDate,next:Boolean=false):String {
         .ifBlank { "尚無項目 · 每月28日 Netflix 320" }
 }
 
+fun CashModel.plan(p:Schedule,existing:Schedule?=null) {
+    val preview=requireNotNull(book).replacePlan(existing,p,day)
+    val rule=preview.finance.plans.first { it.id==(existing?.id ?: p.id) }
+    val next=preview.outstanding(day).firstOrNull { it.rule.id==rule.id }
+    val detail=p.text()+" · "+p.category+"\n開始 "+p.start+" · "+p.frequency()+
+        "\n"+(if(p.automatic && p.amount!=null) "自動入帳" else "手動確認")+" · 提前 "+p.lead+" 天"+
+        "\n"+(if(rule.paused) "已暫停" else next?.let { "下次 "+it.date } ?: "無後續排程")
+    ask("確認排程",detail) {
+        change("✓ 已儲存排程") { it.replacePlan(existing,p,day) }
+    }
+}
+
 fun CashModel.financeCommand(cmd:String, current:Book) {
     val args=cmd.split(Regex("""\s+"""))
     val verb=args[0]
@@ -106,16 +118,6 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
     val now=day
     fun amount(s:String?)=requireNotNull(s?.toLongOrNull()?.takeIf { it in 0..MAX_AMOUNT }) { "請輸入有效金額" }
     fun index(s:String?)=(s?.toIntOrNull() ?: 0)-1
-    fun plan(p:Schedule,existing:Schedule?=null) {
-        val detail=p.text()+" · "+p.category+"\n開始 "+p.start+
-            "\n"+(if(p.automatic) "自動入帳" else "手動確認")+" · 提前 "+p.lead+" 天"
-        ask("確認排程",detail) {
-            change("✓ 已儲存排程") { b ->
-                val plans=b.finance.plans.map { if(it.id==existing?.id) it.copy(cancelled=true) else it }
-                b.copy(finance=b.finance.copy(plans=plans+p))
-            }
-        }
-    }
     when(verb) {
         "asset" -> when(action) {
             null -> log("總資產  "+current.assets.money()+"\n初始資產  "+current.settings.opening.money())
@@ -166,7 +168,7 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
                         checkInput(action=="skip" || period.date<=day,"尚未到期")
                         val value=args.getOrNull(3)?.let { Calculator(it).amount() } ?: rule.amount
                         checkInput(action=="skip" || value!=null,"請輸入金額，例如 sub pay 1 500")
-                        ask(if(action=="skip") "跳過本期" else "確認入帳",period.date.toString()+" "+rule.item+" "+(value?.money()?:"")) {
+                        ask(if(action=="skip") "跳過本期" else "確認入帳",period.date.toString()+" "+rule.memo.ifBlank { rule.category }+" "+(value?.money()?:"")) {
                             change("✓ 已處理本期") { it.pay(period,value,action=="skip") }
                         }
                     }
@@ -174,10 +176,12 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
                         checkInput(!rule.cancelled,"排程已取消")
                         ask("變更排程","$action · "+rule.text()+"\n歷史交易將保留") {
                             change("✓ 排程已更新") { b ->
+                                checkInput(rule in b.finance.plans,"排程已變更")
+                                checkInput(action!="rm" || b.finance.waiting.keys.none { it.startsWith(rule.id+"@") },"請先處理待付款項")
                                 val plans=b.finance.plans.map { p ->
                                     if(p.id!=rule.id) p else when(action) {
                                         "pause" -> p.copy(paused=true)
-                                        "resume" -> p.copy(paused=false,resumeOn=now.toString())
+                                        "resume" -> p.copy(paused=false,resumeOn=maxOf(now.toString(),p.resumeOn.orEmpty()))
                                         else -> p.copy(cancelled=true)
                                     }
                                 }

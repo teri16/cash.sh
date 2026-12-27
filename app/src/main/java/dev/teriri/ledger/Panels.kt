@@ -87,7 +87,15 @@ fun Panels(vm:CashModel) {
         text={
             Column(Modifier.verticalScroll(key(vm.panel) { rememberScrollState() }),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 when(vm.panel) {
-                    "管理歷史","單筆支出提醒","預算警告","帳務換日時間","資產校正","定期與預定收支","收支分類","分類規則","指令別名" -> SettingForm(vm,requireNotNull(vm.book))
+                    "定期與預定收支" -> SchedulePanel(vm,requireNotNull(vm.book))
+                    "完整報表" -> {
+                        val lines=remember(vm.book,vm.reportCommand,vm.day) {
+                            requireNotNull(vm.book).report(vm.reportCommand,vm.day).lines
+                        }
+                        lines.chunked(40).forEach { Label(it.joinToString("\n"),size=13) }
+                    }
+                    "統計分析" -> StatPanel(vm,requireNotNull(vm.book))
+                    "管理歷史","單筆支出提醒","預算警告","帳務換日時間","資產校正","收支分類","分類規則","指令別名" -> SettingForm(vm,requireNotNull(vm.book))
                     "Android 設定" -> AndroidPanel(vm) { if(android.os.Build.VERSION.SDK_INT>=33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }
                     "隱私" -> PrivacyPanel(vm)
                     "Google Drive" -> DrivePanel(vm)
@@ -170,6 +178,21 @@ fun Editor(vm:CashModel,entry:Entry) {
     var amount by remember { mutableStateOf(entry.expression) }
     var cat by remember { mutableStateOf(entry.category) }
     var note by remember { mutableStateOf(entry.memo) }
+    var date by remember(entry) { mutableStateOf(java.time.LocalDate.parse(entry.date)) }
+    var clock by remember(entry) { mutableStateOf(java.time.LocalDateTime.parse(entry.time).toLocalTime()) }
+    val host=LocalHost.current
+    if(vm.panel=="編輯交易") {
+        Row {
+            TextButton(onClick={
+                android.app.DatePickerDialog(host,{ _,y,m,d -> date=java.time.LocalDate.of(y,m+1,d) },
+                    date.year,date.monthValue-1,date.dayOfMonth).show()
+            }) { Text(date.toString()) }
+            TextButton(onClick={
+                android.app.TimePickerDialog(host,{ _,h,m -> clock=java.time.LocalTime.of(h,m) },
+                    clock.hour,clock.minute,true).show()
+            }) { Text(clock.toString().take(5)) }
+        }
+    }
     Row {
         for (flag in listOf(false,true)) TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
             Text((if(income==flag) "● " else "○ ")+(if(flag) "收入" else "支出"))
@@ -189,7 +212,10 @@ fun Editor(vm:CashModel,entry:Entry) {
     Button(enabled=!vm.busy && amount.isNotBlank() && cat.isNotBlank(),onClick={
         try {
             vm.error=""
-            vm.save(entry.copy(item="",amount=Calculator(amount).amount(),income=income,
+            checkInput(date<=vm.day,"未來交易請使用 sub 預定收支")
+            val timestamp=if(date.toString()==entry.date && clock==java.time.LocalDateTime.parse(entry.time).toLocalTime())
+                entry.time else date.atTime(clock).toString()
+            vm.save(entry.copy(date=date.toString(),time=timestamp,item="",amount=Calculator(amount).amount(),income=income,
                 category=cat.trim(),expression=amount,note=note.trim()))
         } catch(e:IllegalArgumentException) { vm.error=e.message.orEmpty() }
     }) { Text("Save") }

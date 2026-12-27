@@ -35,6 +35,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var restore by mutableStateOf<Book?>(null)
     var previousIds by mutableStateOf(listOf<String>())
     var previousLines by mutableStateOf(listOf<String>())
+    var cloudWarning by mutableStateOf(false)
     var reportCommand by mutableStateOf("stat")
     var reportFormat by mutableStateOf("csv")
     fun writeReport(uri:Uri) {
@@ -131,6 +132,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                     alerts=db.processDue(getApplication())
                     val session = if(first) db.journal().read("session")?.let { Json.decodeFromString<Session>(it) } else null
                     val keys = db.journal().read("toolbar")?.let { Json.decodeFromString<List<String>>(it) } ?: defaultKeys
+                    cloudWarning=runCatching { db.cloud().let { it.enabled && it.failed } }.getOrDefault(true)
                     val next=db.load()
                     val ctx=getApplication<Application>()
                     if(next!=null) runCatching { ctx.drawWidgets(next); ctx.remind(next) }
@@ -287,11 +289,13 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 }
                 cmd=="clear" || cmd=="cls" -> { previousLines=emptyList(); previousIds=emptyList(); messages=emptyList(); visible=false; persist() }
                 cmd=="version" || cmd=="about" -> log("cash.sh  "+BuildConfig.VERSION_NAME+" · TWD")
+                cmd=="sub" -> panel="定期與預定收支"
+                cmd=="stat" -> panel="統計分析"
                 verb in listOf("asset","refund","sub","budget","limit","cutoff") || futureInput(cmd,day) -> financeCommand(cmd,current)
                 verb=="stat" -> {
                     val report=current.report(cmd,day)
                     reportCommand=cmd
-                    log(report.lines.joinToString("\n"))
+                    if(report.lines.size>200) panel="完整報表" else log(report.lines.joinToString("\n"))
                 }
                 verb=="export" -> { settingsOpen=true; log("請從 set → 備份與資料 → 報表匯出 選擇格式") }
                 verb=="help" -> log(helpText)

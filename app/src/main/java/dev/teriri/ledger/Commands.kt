@@ -134,9 +134,11 @@ find 咖啡 -m · asset 資產 · cat 分類
 edit 1 編輯 · rm 1~3 刪除 · cp 1 複製
 undo 復原 · redo 重做 · budget 預算
 每月28日 Netflix 320 · 每2個月 電費 ?
-sub next / pay / skip / pause / resume / rm
+sub 管理定期扣款 · 日期、價格、分類、備註
+sub all 查看編號 · sub next / pay / skip / pause / resume / rm
 明天 早餐 50 · refund 1 30 · asset set 5000
 cutoff 04:00 · limit 5000 · budget warn 70 90 100
+home 置頂總覽 · stat 分類與比較分析
 stat d / w / m / q / year / 30d
 stat cat / top / compare / trend / asset
 stat @餐飲 --daily · set → 報表匯出

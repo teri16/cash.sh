@@ -49,7 +49,8 @@ data class Schedule(
             offset+=step
         }
     }
-    fun text() = item+"  "+(if(income) "+" else "−")+(amount?.money() ?: "?")
+    val memo get()=listOf(item.takeUnless { it==category }.orEmpty(),note).filter(String::isNotBlank).distinct().joinToString(" · ")
+    fun text() = memo.ifBlank { category }+"  "+(if(income) "+" else "−")+(amount?.money() ?: "?")
 }
 
 @Serializable
@@ -75,6 +76,7 @@ data class Finance(
         LocalTime.parse(cutoff)
         plans.forEach { it.validate() }
         checkInput(plans.distinctBy { it.id }.size==plans.size && plans.size<=1000,"排程重複或過多")
+        waiting.keys.forEach { key -> checkInput(key.contains('@'),"待處理排程格式有誤"); LocalDate.parse(key.substringAfter('@')) }
         noSpend.forEach { LocalDate.parse(it) }
         checkInput(corrections.distinctBy { it.id }.size==corrections.size,"資產校正重複")
         corrections.forEach { LocalDate.parse(it.date); UUID.fromString(it.id) }
@@ -87,7 +89,7 @@ data class Due(val rule:Schedule,val date:LocalDate) {
     val key get()=rule.id+"@"+date
     fun entry(book:Book,amount:Long):Entry {
         val at=date.atStartOfDay().toString()
-        return Entry(rule.item,amount,rule.income,rule.category,amount.toString(),rule.note,at,
+        return Entry(rule.item.takeUnless { it==rule.category }.orEmpty(),amount,rule.income,rule.category,amount.toString(),rule.note,at,
             book.settings.ledgerId,scheduleKey=key,recurring=rule.unit!="once")
     }
 }
@@ -97,19 +99,55 @@ fun Book.budget(day:LocalDate):Long? {
     return if(key==null) settings.budget else finance.budgets[key]
 }
 
-fun Book.due(from:LocalDate,through:LocalDate):List<Due> = finance.plans.flatMap { plan ->
-    plan.dates(from,through).map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
+fun Book.due(from:LocalDate,through:LocalDate):List<Due> = finance.plans.filterNot { it.cancelled }.flatMap { plan ->
+    val pending=finance.waiting.keys.asSequence().filter { it.startsWith(plan.id+"@") }
+        .map { LocalDate.parse(it.substringAfter('@')) }.filter { it in from..through }
+    (plan.dates(from,through)+pending).distinct().map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
 }.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
 
-fun Book.reserved(day:LocalDate) = due(day.withDayOfMonth(1),YearMonth.from(day).atEndOfMonth())
-    .filter { !it.rule.income && it.rule.unit!="once" }.sumOf { it.rule.amount ?: 0L }
+fun Book.reserved(day:LocalDate):Long {
+    val first=day.withDayOfMonth(1)
+    val current=due(first,YearMonth.from(day).atEndOfMonth())
+        .filter { !it.rule.income && it.rule.unit!="once" }.sumOf { it.rule.amount ?: 0L }
+    val plans=finance.plans.filter { !it.cancelled && !it.income && it.unit!="once" }.associateBy { it.id }
+    val arrears=finance.waiting.keys.filter { it !in finance.handled && it.substringAfter('@')<first.toString() }
+        .sumOf { plans[it.substringBefore('@')]?.amount ?: 0L }
+    return current+arrears
+}
 
 fun Book.outstanding(today:LocalDate):List<Due> {
-    val active=finance.plans.filter { !it.paused && !it.cancelled }
-    val oldest=active.minOfOrNull { LocalDate.parse(it.start) } ?: return emptyList()
-    return due(oldest,today.plusYears(1)).groupBy { it.rule.id }.values.flatMap { list ->
-        list.filter { it.date<=today } + list.filter { it.date>today }.take(1)
-    }.sortedBy { it.date }
+    val oldest=finance.plans.minOfOrNull { LocalDate.parse(it.start) } ?: return emptyList()
+    val upcoming=finance.plans.mapNotNull { p ->
+        p.dates(today.plusDays(1),LocalDate.of(9999,12,31)).map { Due(p,it) }.firstOrNull { it.key !in finance.handled }
+    }
+    return due(oldest,today)+upcoming.sortedBy { it.date }
+}
+
+fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
+    draft.validate()
+    val plans=if(old==null) finance.plans+draft else {
+        checkInput(old in finance.plans && !old.cancelled,"排程已變更，請重新開啟")
+        checkInput(finance.waiting.keys.none { it.startsWith(old.id+"@") },"請先入帳或跳過待處理款項")
+        val done=finance.handled.filter { it.startsWith(old.id+"@") }.map { LocalDate.parse(it.substringAfter('@')) }
+        checkInput(old.unit!="once" || done.isEmpty(),"此單次排程已處理")
+        val next=when(draft.unit) {
+            "month" -> day.withDayOfMonth(1).plusMonths(1)
+            "year" -> day.withDayOfYear(1).plusYears(1)
+            "week" -> day.plusDays(7L-(day.dayOfWeek.value-finance.prefs.week+7)%7)
+            else -> day.plusDays(1)
+        }
+        val floor=when(draft.unit) {
+            "month" -> next.minusMonths(1)
+            "year" -> next.minusYears(1)
+            "week" -> next.minusWeeks(1)
+            else -> day
+        }
+        // A frequency change must not bill a second time in an already settled target period.
+        val effective=if(done.any { it>=floor && it<next }) next else day
+        checkInput(draft.unit!="once" || LocalDate.parse(draft.start)>=effective,"單次日期已處理，請改選其他日期")
+        finance.plans.map { if(it!=old) it else draft.copy(id=old.id,paused=old.paused,resumeOn=effective.toString()) }
+    }
+    return copy(finance=finance.copy(plans=plans))
 }
 
 data class Posting(val book:Book,val added:List<Entry>,val pending:List<Due>)
@@ -141,16 +179,17 @@ fun Book.settle(day:LocalDate):Posting {
             handled.add(due.key)
         }
     }
-    val next=copy(entries=entries+posted,finance=finance.copy(waiting=waiting,handled=handled))
+    val next=copy(entries=entries+posted,finance=finance.copy(waiting=waiting,handled=handled,noSpend=finance.noSpend-posted.filter { !it.income && !it.recurring }.map { it.date }))
     return Posting(next,posted,pending)
 }
 
 fun Book.pay(due:Due,amount:Long?,skip:Boolean=false):Book {
+    checkInput(due.rule in finance.plans,"排程已變更")
     checkInput(due.key !in finance.handled,"本期已處理")
     val f=finance.copy(handled=finance.handled+due.key,waiting=finance.waiting-due.key)
     if(skip) return copy(finance=f)
     val value=requireNotNull(amount ?: due.rule.amount) { "浮動扣款請輸入實際金額" }
-    return copy(entries=entries+due.entry(this,value),finance=f).also { it.validate() }
+    return copy(entries=entries+due.entry(this,value),finance=if(!due.rule.income && due.rule.unit=="once") f.copy(noSpend=f.noSpend-due.date.toString()) else f).also { it.validate() }
 }
 
 fun Book.refund(row:Entry,value:Long,day:LocalDate):Entry {

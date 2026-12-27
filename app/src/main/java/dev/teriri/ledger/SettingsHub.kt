@@ -132,23 +132,6 @@ fun SettingForm(vm:CashModel,b:Book) {
             Field("校正後資產",value,true){value=it}
             Field("原因（選填）",second){second=it}
         }
-        "定期與預定收支" -> {
-            Label(b.planList(vm.day),muted,13)
-            Label("新增範例：每月28日 Netflix 320")
-            Field("排程內容",value){value=it}
-            Button(enabled=!vm.busy && value.isNotBlank(),onClick={apply("sub add "+value.trim())}){Text("Add")}
-            Field("現有排程編號",second,true){second=it}
-            if(second.toIntOrNull() in 1..f.plans.size && !vm.busy) {
-                Chips(listOf("Pause","Resume","Skip","Remove","Edit")) { action ->
-                    when(action) {
-                        "Edit" -> save("sub edit $second "+value.trim(),value.isNotBlank())
-                        "Remove" -> apply("sub rm $second")
-                        else -> apply("sub "+action.lowercase()+" "+second)
-                    }
-                }
-            }
-            return
-        }
         "收支分類","分類規則","指令別名" -> {
             val category=vm.panel=="收支分類"
             val alias=vm.panel=="指令別名"
