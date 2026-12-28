@@ -90,4 +90,14 @@ class DriveTest {
         assertEquals(10,ByteArrayInputStream(ByteArray(10)).bounded(10).size)
         assertTrue(runCatching { ByteArrayInputStream(ByteArray(11)).bounded(10) }.isFailure)
     }
+    @Test fun restoreChecksCloudMetadataAndIntegrity() {
+        val cloud=Fake()
+        cloud.storeVerified(book,key,"owner",null)
+        val file=cloud.versions().single { it.id=="new" }
+        assertEquals(book,cloud.restoreVerified(file,key))
+        assertTrue(runCatching { cloud.restoreVerified(file.copy(owner="different"),key) }.isFailure)
+        assertTrue(runCatching { cloud.restoreVerified(file,"wrong-key") }.isFailure)
+        cloud.damaged=true
+        assertTrue(runCatching { cloud.restoreVerified(file,key) }.isFailure)
+    }
 }

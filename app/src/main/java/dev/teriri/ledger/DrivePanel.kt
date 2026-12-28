@@ -165,7 +165,7 @@ fun DrivePanel(vm:CashModel) {
         TextButton(enabled=ready && password.length>=8,onClick={
             val key=password
             execute {
-                vm.restore=withContext(Dispatchers.IO) { Backup.read(DriveApi(token).download(file.id),key) }
+                vm.restore=withContext(Dispatchers.IO) { DriveApi(token).restoreVerified(file,key) }
                 vm.panel="確認覆蓋"
             }
         }) { Text((if(file.auto) "自動 · " else "手動 · ")+file.name) }

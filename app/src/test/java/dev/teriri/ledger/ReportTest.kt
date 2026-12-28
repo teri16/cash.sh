@@ -44,4 +44,27 @@ class ReportTest {
         }
         assertEquals(6,files.size)
     }
+    @Test fun monthlyCloseAndPartialComparison() {
+        val close=book.report("stat close",today)
+        assertEquals(30L,close.span.days)
+        assertTrue("支出  195" in close.lines)
+        val current=book.report("stat close m",today)
+        assertTrue("支出變化  2,885" in current.lines)
+        assertTrue("比較基準  2026-11-01 ~ 2026-11-20" in current.lines)
+        assertTrue(runCatching { book.report("stat close year",today) }.isFailure)
+    }
+    @Test fun leapMonthAndYearBoundary() {
+        assertEquals(29L,book.report("stat close 2024-02",today).span.days)
+        assertEquals("2025-12-01",book.report("stat close",LocalDate.of(2026,1,2)).span.start.toString())
+    }
+    @Test fun auditSelection() {
+        val bad=rows.first().copy(date="2020-01-01")
+        assertEquals(listOf(bad,rows.last()),query(listOf(bad)+rows.drop(1),"ls audit",today,deleted=setOf(rows.last().id)))
+    }
+    @Test fun largeLedgerComparison() {
+        val data=List(50000) { rows[it%5] }
+        val report=base.copy(entries=data).report("stat close m",today)
+        assertEquals(20000,report.rows.size)
+        assertTrue("支出變化  28,850,000" in report.lines)
+    }
 }

@@ -98,7 +98,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var visible by mutableStateOf(true)
     var messages by mutableStateOf(listOf<String>())
     private var old: Entry? = null
-    val rows get() = query(book?.entries.orEmpty(),filter,day,book?.finance?.prefs?.week ?: 7)
+    val rows get() = query(book?.entries.orEmpty(),filter,day,book?.finance?.prefs?.week ?: 7,book?.finance?.deleted.orEmpty())
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for (snapshot in writes) {
@@ -312,7 +312,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 cmd=="home" || cmd=="overview" -> home()
                 verb=="ls" || verb=="find" -> {
                     checkInput(cmd!="find","請輸入搜尋字詞")
-                    query(current.entries,cmd,day,current.finance.prefs.week)
+                    query(emptyList(),cmd,day,current.finance.prefs.week)
                     val shown=if(visible) rows.takeLast(100) else emptyList()
                     val prior=if(visible) listOf("❯ "+filter)+shown.map { it.date+"  "+it.line() } else emptyList()
                     previousLines=(previousLines+prior+messages).takeLast(200)

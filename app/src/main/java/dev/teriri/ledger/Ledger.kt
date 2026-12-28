@@ -262,6 +262,7 @@ internal fun Book.auditSummary():String {
         if(examples.isNotEmpty()) {
             appendLine("異常交易（最多 10 筆）")
             examples.forEach { appendLine(it) }
+            appendLine("ls audit 查看全部 · edit 編號 核對後儲存")
         }
         append("僅檢查目前帳本，不會修改資料或驗證外部備份。")
     }

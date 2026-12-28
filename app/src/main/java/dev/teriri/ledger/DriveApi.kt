@@ -21,6 +21,12 @@ internal interface CloudStore {
     fun trash(id:String)
 }
 
+internal fun CloudStore.restoreVerified(file:CloudFile,password:String):Book {
+    val restored=Backup.read(download(file.id),password)
+    checkInput(restored.settings.ledgerId==file.owner,"雲端檔案的帳本識別碼不符，已停止還原")
+    return restored
+}
+
 internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String,keep:Int?,active:()->Boolean={true}):Boolean {
     require(password.length>=8 && (keep==null || keep in 1..50))
     if(accountId.isBlank() || account().first!=accountId) throw Reconnect()

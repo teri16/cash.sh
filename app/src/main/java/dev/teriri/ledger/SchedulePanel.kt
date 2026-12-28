@@ -174,7 +174,7 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
 
 @Composable
 fun StatPanel(vm:CashModel,b:Book) {
-    val modes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend")
+    val modes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend","月結" to "close")
     var view by remember { mutableStateOf("分類") }
     val host=LocalHost.current
     var from by remember(vm.day) { mutableStateOf<LocalDate?>(null) }
@@ -194,16 +194,16 @@ fun StatPanel(vm:CashModel,b:Book) {
             }
         },date.year,date.monthValue-1,date.dayOfMonth).show()
     }
-    val cmd="stat "+modes.getValue(view)+(if(from==null) "" else " $start~$through")
+    val cmd=if(view=="月結") "stat close" else "stat "+modes.getValue(view)+(if(from==null) "" else " $start~$through")
     LaunchedEffect(cmd) { vm.reportCommand=cmd }
-    Label(if(from!=null) "自訂 · "+view else if(view=="趨勢") "近半年 · 趨勢" else "本月 · "+view,mint,17)
+    Label(if(view=="月結") "上月 · 月結" else if(from!=null) "自訂 · "+view else if(view=="趨勢") "近半年 · 趨勢" else "本月 · "+view,mint,17)
     Chips(modes.keys.take(3)) { view=it }
     Chips(modes.keys.drop(3)) { view=it }
     Rule()
-    Chips(listOf("開始日","結束日","重設")) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
+    if(view!="月結") Chips(listOf("開始日","結束日","重設")) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
     val lines=remember(b,cmd,vm.day) { b.report(cmd,vm.day).lines }
     Label(lines.first(),muted,13)
     if(view=="同期比較") lines.slice(1..2).forEach { Label("本期"+it) }
-    lines.drop(5).forEach { Label(it) }
+    lines.drop(if(view=="月結") 1 else 5).forEach { Label(it) }
     if(view=="分類" && lines.last().startsWith("──")) Label("此區間尚無支出",muted)
 }

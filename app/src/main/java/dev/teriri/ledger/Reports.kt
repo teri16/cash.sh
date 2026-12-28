@@ -46,12 +46,13 @@ data class Report(val span:Period,val rows:List<Entry>,val lines:List<String>)
 
 fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report {
     val args=command.trim().split(Regex("""\s+""")).drop(1)
-    val modes=listOf("top","cat","trend","compare","asset","summary")
+    val modes=listOf("close","top","cat","trend","compare","asset","summary")
     val switches=listOf("--daily","--sub","sub","--full","--count","--max","--avg","--amount")
     val mode=args.firstOrNull { it in modes } ?: "summary"
     val period=args.filterNot { it in modes || it in switches || it.startsWith('@') }
     checkInput(period.size<=1 && args.count { it in modes }<=1,"例：stat top m --count")
-    val scope=period.firstOrNull() ?: "m"
+    val scope=period.firstOrNull() ?: if(mode=="close") YearMonth.from(now).minusMonths(1).toString() else "m"
+    if(mode=="close") checkInput(args.size==1+period.size && (scope=="m" || scope.matches(Regex("""\d{4}[-/]\d{1,2}"""))),"例：stat close 2026-11")
     val span=if(mode=="trend" && period.isEmpty()) Period(now.withDayOfMonth(1).minusMonths(5),now)
         else reportPeriod(scope,now,week)
     val category=args.firstOrNull { it.startsWith('@') }?.drop(1)
@@ -65,6 +66,7 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
     val rows=subset.filter(span::includes)
     val incoming=rows.sumOf(Entry::netIncome)
     val spent=rows.sumOf(Entry::netExpense)
+    if(mode=="close") return monthlyClose(span,rows,incoming,spent)
     val regular=rows.filter { it.recurring }.sumOf(Entry::netExpense)
     val costs=rows.filter { it.netExpense!=0L }
     val refunded=costs.mapNotNullTo(hashSetOf()) { it.refundOf }
@@ -164,6 +166,42 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
                     lines.add("$m 月  "+income.money()+"/"+out.money()+"/"+(income-out).money())
                 }
             }
+        }
+    }
+    return Report(span,rows,lines)
+}
+
+private fun Book.monthlyClose(span:Period,rows:List<Entry>,income:Long,expense:Long):Report {
+    val month=YearMonth.from(span.start)
+    val prev=month.minusMonths(1)
+    val complete=span.end==month.atEndOfMonth()
+    val baseline=Period(prev.atDay(1),if(complete) prev.atEndOfMonth() else prev.atDay(minOf(prev.lengthOfMonth(),span.end.dayOfMonth)))
+    val totals=mutableMapOf<String,LongArray>()
+    var prior=0L
+    var scheduled=0L
+    fun accumulate(row:Entry,index:Int) {
+        val cost=row.netExpense
+        if(cost==0L) return
+        totals.getOrPut(row.category) { LongArray(2) }[index]+=cost
+        if(index==0) prior+=cost else if(row.recurring) scheduled+=cost
+    }
+    for(row in entries) if(baseline.includes(row)) accumulate(row,0)
+    for(row in rows) accumulate(row,1)
+    val lines=buildList {
+        add((if(complete) "月結" else "月中小計")+" ${span.start} ~ ${span.end} · TWD")
+        add("收入  "+income.money())
+        add("支出  "+expense.money())
+        add("結餘  "+(income-expense).money())
+        add("儲蓄率  "+percent(income-expense,income))
+        add("日常支出  "+(expense-scheduled).money())
+        add("定期支出  "+scheduled.money())
+        add("比較基準  ${baseline.start} ~ ${baseline.end}")
+        add("支出變化  "+(expense-prior).money())
+        add("分類淨支出 · 上期 / 本期 / 增減")
+        if(totals.isEmpty()) add("兩期皆無支出")
+        for((cat,v) in totals.entries.sortedByDescending { kotlin.math.abs(it.value[1]-it.value[0]) }) {
+            val change=v[1]-v[0]
+            add(cat+"  "+v[0].money()+" / "+v[1].money()+" / "+(if(change>0) "+" else "")+change.money())
         }
     }
     return Report(span,rows,lines)
