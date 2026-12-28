@@ -16,6 +16,8 @@ class BudgetPlanTest {
         assertEquals(100L,state.daily)
         assertEquals(1950L,state.forecast)
         assertEquals(500L,state.used["生活"])
+        assertEquals(500L,state.reservedByCategory["生活"])
+        assertEquals(state.reserved,state.reservedByCategory.values.sum())
         assertEquals(1500L,state.saved)
         assertEquals("75.0%",state.rate)
         assertEquals(2000L,next.budgetView(day.withDayOfMonth(29)).daily)
@@ -38,7 +40,14 @@ class BudgetPlanTest {
         val report=mismatch.auditSummary()
         assertTrue("日期與時間不一致" in report)
         assertTrue("已刪除清單仍有交易" in report)
+        assertTrue("2028-02-09 薪資 2,000 · 時間 2028-02-10、已標刪除" in report)
         assertEquals("2028-02-09",mismatch.entries.single().date)
+    }
+    @Test fun limitsAuditDetails() {
+        val bad=List(12) { rows.first().copy(date="2028-02-09",id=java.util.UUID.randomUUID().toString()) }
+        val report=book.copy(entries=bad).auditSummary()
+        assertTrue("日期與時間不一致 12 筆" in report)
+        assertEquals(10,report.lines().count { it.startsWith("2028-02-09 ") })
     }
     @Test fun exactThresholdAndNoRepeat() {
         val f=book.finance.copy(thresholds=listOf(70),warned=setOf("2027-12/70"),categoryCaps=mapOf("餐飲" to 715L))

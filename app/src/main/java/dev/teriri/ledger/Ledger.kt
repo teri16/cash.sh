@@ -235,12 +235,19 @@ fun Long.expenseText()=if(this<0) "+"+(-this).money() else "−"+money()
 
 internal fun Book.auditSummary():String {
     validate()
+    val examples=mutableListOf<String>()
     var dates=0
     var deleted=0
     var refunds=0
     for(row in entries) {
-        if(row.date!=row.time.take(10)) dates++
-        if(row.id in finance.deleted) deleted++
+        val mismatch=row.date!=row.time.take(10)
+        val removed=row.id in finance.deleted
+        if(mismatch) dates++
+        if(removed) deleted++
+        if((mismatch || removed) && examples.size<10) {
+            val reason=listOfNotNull(if(mismatch) "時間 "+row.time.take(10) else null,if(removed) "已標刪除" else null)
+            examples.add(row.date+" "+row.category+" "+row.delta.money()+" · "+reason.joinToString("、"))
+        }
         if(row.refundOf!=null) refunds++
     }
     val plans=finance.plans.mapTo(hashSetOf()) { it.id }
@@ -252,6 +259,10 @@ internal fun Book.auditSummary():String {
         appendLine("交易 ${entries.size} 筆 · 含退款 $refunds 筆")
         appendLine("排程 ${plans.size} 筆 · 估值 ${finance.valuations.size} 筆")
         for((label,count) in issues) appendLine("$label $count 筆")
+        if(examples.isNotEmpty()) {
+            appendLine("異常交易（最多 10 筆）")
+            examples.forEach { appendLine(it) }
+        }
         append("僅檢查目前帳本，不會修改資料或驗證外部備份。")
     }
 }
