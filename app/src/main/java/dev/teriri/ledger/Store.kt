@@ -5,7 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import androidx.room.*
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.*
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -98,14 +98,27 @@ abstract class LedgerDb: RoomDatabase() {
         cached=RowSnapshot(revision,java.util.Collections.unmodifiableList(entries))
     }
 
-    private fun writeRows(removed:List<Entry>,added:List<Entry>) {
+    private fun writeRows(removed:List<Entry>,added:List<Entry>,newOnly:Boolean=false) {
         check(inTransaction())
         if(removed.isEmpty() && added.isEmpty()) return
         val dao=journal()
         val current=orderedRows()
-        val modified=(removed+added).mapTo(hashSetOf()) { it.id }
+
         removed.forEach { dao.remove(it.id) }
         if(added.isNotEmpty()) dao.upsertRows(added)
+        // batch() already checked that these IDs are absent in this transaction.
+        if(newOnly && removed.isEmpty()) {
+            val rows=ArrayList<Entry>(current.size+added.size)
+            rows.addAll(current)
+            for(entry in added) {
+                val index=rows.binarySearch(entry,order)
+                check(index<0)
+                rows.add(-index-1,entry)
+            }
+            rememberRows(rows,newRevision())
+            return
+        }
+        val modified=(removed+added).mapTo(hashSetOf()) { it.id }
         val rows=current.filterNotTo(ArrayList(current.size+added.size)) { it.id in modified }
         rows.addAll(added)
         rows.sortWith(order)
@@ -172,13 +185,13 @@ abstract class LedgerDb: RoomDatabase() {
             dao.write(TerminalRecord("rules",Json.encodeToString(learned)))
         }
         dao.forgetRedo()
-        val result=applyRows(dao,before,after)
+        val result=applyRows(dao,before,after,newOnly=before.isEmpty() && after.size==1)
         dao.record(Change(Json.encodeToString(before),Json.encodeToString(after)))
         dao.trim()
         result
     }
 
-    private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>):Book {
+    private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>,newOnly:Boolean=false):Book {
         // Editing an expense also moves its credits, including when undoing the edit.
         val changes=after.filter { !it.income && before.any { old -> old.id==it.id && old.category!=it.category } }
             .associate { it.id to it.category }
@@ -186,7 +199,7 @@ abstract class LedgerDb: RoomDatabase() {
             val category=changes[row.refundOf] ?: return@mapNotNull null
             if(before.any { it.id==row.id }) null else row.copy(category=category)
         }
-        writeRows(before,after+refunds)
+        writeRows(before,after+refunds,newOnly)
         val updated=requireNotNull(load())
         val deleted=(updated.finance.deleted+before.map { it.id })-after.map { it.id }.toSet()
         val result=if(deleted==updated.finance.deleted) updated else {
@@ -274,7 +287,35 @@ fun openLedger(context: Context): LedgerDb {
         .openHelperFactory(SupportOpenHelperFactory(pass)).build()
 }
 
+internal const val BACKUP_LIMIT=32*1024*1024
+internal class BackupTooLarge:IllegalArgumentException("備份超過容量限制，檔案上限 32 MiB，解壓後上限 64 MiB")
+
+internal class LimitedSink(private val target:java.io.OutputStream,private val limit:Int):java.io.OutputStream() {
+    private var remaining=limit
+    override fun write(b:Int) {
+        if(remaining<=0) throw BackupTooLarge()
+        remaining--
+        target.write(b)
+    }
+    override fun write(b:ByteArray,off:Int,len:Int) {
+        if(len>remaining) throw BackupTooLarge()
+        remaining-=len
+        target.write(b,off,len)
+    }
+    override fun flush()=target.flush()
+}
+
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 object Backup {
+    private val packed="CASH02".toByteArray()
+    private fun encode(book:Book,compress:Boolean,limit:Int):ByteArray {
+        val bytes=java.io.ByteArrayOutputStream()
+        val sink=LimitedSink(bytes,limit)
+        if(compress) java.util.zip.GZIPOutputStream(sink).use {
+            Json.encodeToStream(book,LimitedSink(it,2*BACKUP_LIMIT))
+        } else Json.encodeToStream(book,sink)
+        return bytes.toByteArray()
+    }
     private val magic = "CASH01".toByteArray()
     private fun key(password: String, salt: ByteArray): SecretKey {
         val spec = PBEKeySpec(password.toCharArray(), salt, 600000, 256)
@@ -283,21 +324,44 @@ object Backup {
         } finally { spec.clearPassword() }
     }
     fun manual(book:Book,password:String?):ByteArray {
+        if(password!=null) return export(book,password)
         book.validate()
-        return if(password==null) Json.encodeToString(book).toByteArray() else export(book,password)
+        return encode(book,false,BACKUP_LIMIT)
     }
     fun manualRead(bytes:ByteArray,password:String?):Book =
-        if(password==null) Json.decodeFromString<Book>(bytes.decodeToString(throwOnInvalidSequence=true)).also { it.validate() }
+        if(bytes.size>BACKUP_LIMIT) throw BackupTooLarge()
+        else if(password==null) Json.decodeFromString<Book>(bytes.decodeToString(throwOnInvalidSequence=true)).also { it.validate() }
         else read(bytes,password)
 
     fun export(book: Book, password: String): ByteArray {
         book.validate()
         val salt = random(16)
-        return magic + salt + seal(key(password, salt), Json.encodeToString(book).toByteArray())
+        // Keep CASH01 whenever it fits. Only oversized ledgers need the compressed format.
+        val limit=BACKUP_LIMIT-50
+        val plain=try { encode(book,false,limit) } catch(_:BackupTooLarge) { null }
+        val payload=plain ?: encode(book,true,limit)
+        return (if(plain==null) packed else magic) + salt + seal(key(password, salt),payload)
     }
     fun read(bytes: ByteArray, password: String): Book {
-        require(bytes.size > 50 && bytes.take(6).toByteArray().contentEquals(magic))
+        if(bytes.size>BACKUP_LIMIT) throw BackupTooLarge()
+        require(bytes.size>50)
+        val header=bytes.copyOfRange(0,6)
+        val compressed=header.contentEquals(packed)
+        require(compressed || header.contentEquals(magic))
         val json = open(key(password, bytes.copyOfRange(6,22)), bytes.copyOfRange(22, bytes.size))
-        return Json.decodeFromString<Book>(String(json, Charsets.UTF_8)).also { it.validate() }
+        val input=json.inputStream()
+        if(!compressed) return Json.decodeFromStream<Book>(input).also { it.validate() }
+        return java.util.zip.GZIPInputStream(input).use { gzip ->
+            val limited=object:java.io.FilterInputStream(gzip) {
+                var left=2*BACKUP_LIMIT
+                override fun read():Int=super.read().also { if(it>=0 && --left<0) throw BackupTooLarge() }
+                override fun read(b:ByteArray,off:Int,len:Int):Int {
+                    val n=super.read(b,off,len)
+                    if(n>0) { left-=n; if(left<0) throw BackupTooLarge() }
+                    return n
+                }
+            }
+            Json.decodeFromStream<Book>(limited).also { it.validate() }
+        }
     }
 }

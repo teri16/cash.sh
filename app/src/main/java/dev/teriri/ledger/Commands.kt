@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 
 val commands = listOf("set","android","zero","privacy","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
     "add","edit","cp","rm","undo","redo","budget","version","help","history",
-    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","budget warn","cutoff","limit")
+    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","asset invest","asset debt","asset list","asset values","budget warn","cutoff","limit")
 val reserved = commands + legacyBackupKeys + listOf("stat","sub","refund","rule","export","import","startup","lock")
 fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
     (name !in reserved || existing && name in setOf("drive","set")) && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
@@ -131,9 +131,13 @@ fun selectedRows(arg:String, rows:List<Entry>):List<Entry> {
 val helpText="""50 @餐飲 //早餐 · +45000 @薪資 · 飲料 65*2
 昨天 18:30 午餐 100 @餐飲 //備註
 早餐 50;午餐 120 · = 1250/4+30
+金額後輸入 @ 選分類、// 選備註
+!關鍵字 搜尋歷史 · 點選建議帶入輸入列
 ls today / y / w / m / year / 7d
 ls 12/01~12/15 · ls m @餐飲
-find 咖啡 -m · asset 資產 · cat 分類
+find 咖啡 -m · asset 投資與負債 · cat 分類
+asset invest 名稱 市值 · asset debt 名稱 未償餘額
+asset list 淨資產 · asset values 估值歷史
 edit 1 編輯 · rm 1~3 刪除 · cp 1 複製
 undo 復原 · redo 重做 · budget 預算
 每月28日 Netflix 320 · 每2個月 電費 ?

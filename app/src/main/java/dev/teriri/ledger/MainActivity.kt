@@ -134,6 +134,9 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val focus=remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { if(prefs.keyboard) focus.requestFocus() }
     val summary = remember(book,vm.day) { book.summary(vm.day) }
+    val holdings=remember(book) { book.finance.portfolio() }
+    val assetLabel=if(holdings.active) "淨資產" else "總資產"
+    val assetValue=holdings.net(summary.assets).money()
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = remember(book,vm.day,vm.filter) { vm.rows }
     val priorRows=remember(book,vm.previousIds) {
@@ -161,11 +164,11 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     if(compact) {
         val budget=book.budget(vm.day)
         val balance=budget?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
-        Label("資產 "+summary.assets.money()+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
+        Label(assetLabel+" "+assetValue+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
         Label("本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
     } else {
         PairLine("❯ overview",vm.day.format(DateTimeFormatter.ofPattern("yyyy年MM月"))+" · TWD",muted)
-        PairLine("總資產",summary.assets.money())
+        PairLine(assetLabel,assetValue)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Label("本月收支餘 ",size=14)
             Text(buildAnnotatedString {

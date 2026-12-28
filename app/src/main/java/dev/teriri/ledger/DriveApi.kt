@@ -8,7 +8,7 @@ import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.serialization.json.*
 
-internal const val DRIVE_LIMIT=32*1024*1024
+internal const val DRIVE_LIMIT=BACKUP_LIMIT
 internal data class CloudFile(val id:String,val name:String,val created:String,val owner:String,val auto:Boolean)
 internal class DriveError(val code:Int):IOException()
 internal class Reconnect:Exception()
@@ -51,7 +51,8 @@ internal fun java.io.InputStream.bounded(max:Int):ByteArray {
     while(true) {
         val n=read(buffer)
         if(n<0) break
-        require(out.size()+n<=max)
+        require(n>0) { "無法讀取資料" }
+        if(n>max-out.size()) throw BackupTooLarge()
         out.write(buffer,0,n)
     }
     return out.toByteArray()

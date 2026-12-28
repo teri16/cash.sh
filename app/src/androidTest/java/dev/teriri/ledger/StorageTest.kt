@@ -37,7 +37,7 @@ class StorageTest {
                     val rows=List(1000) {
                         val index=count++
                         val date=dates[index%365]
-                        Entry("",10,index%5==0,"分類"+index%20,"10","測試 "+index,date+"T12:00",
+                        Entry("",10,index%5==0,"分類"+index%20,"10","測試備註".repeat(14)+index,date+"T12:00",
                             settings.ledgerId,id=UUID(0L,index.toLong()).toString())
                     }
                     db.runInTransaction {
@@ -56,6 +56,15 @@ class StorageTest {
             }
             android.util.Log.i("CashFixture","size=$size insertMs=$write loadValidateReportMs=$read")
         }
+        val book=requireNotNull(db.load())
+        val elapsed=measureTimeMillis {
+            val bytes=Backup.export(book,"fixture-only")
+            assertEquals("CASH02",String(bytes,0,6,Charsets.US_ASCII))
+            val restored=Backup.read(bytes,"fixture-only")
+            assertEquals(book,restored)
+            android.util.Log.i("CashFixture","verifiedRows="+restored.entries.size+" backupBytes="+bytes.size)
+        }
+        android.util.Log.i("CashFixture","roundTripMs="+elapsed)
         val extra=Entry("",1,false,"交通","1","實測",day.atTime(14,0).toString(),settings.ledgerId)
         val edit=measureTimeMillis { db.modify(null,extra) }
         assertEquals(1399999L,db.load()!!.assets)
@@ -106,6 +115,44 @@ class StorageTest {
             assertFalse("飲食" in book.categories(true))
             assertEquals(300L,book.assets)
         } finally { reopened.close() }
+    }
+
+    @Test fun verifiedSnapshotSchedule()=scratch { db,_ ->
+        val base=InstrumentationRegistry.getInstrumentation().targetContext
+        val root=base.cacheDir.resolve("snapshot-"+UUID.randomUUID())
+        val ctx=object:android.content.ContextWrapper(base) {
+            override fun getNoBackupFilesDir()=root
+            override fun getSharedPreferences(name:String,mode:Int)=base.getSharedPreferences(root.name,mode)
+        }
+        val book=Book(Settings(500,null,1000))
+        db.replace(book)
+        val dao=db.journal()
+        dao.write(TerminalRecord("vaultPassword","test-only"))
+        dao.write(TerminalRecord("vaultKeep","1"))
+        try {
+            check(root.createNewFile())
+            assertTrue(runCatching { db.snapshot(ctx) }.isFailure)
+            assertFalse(dao.read("vaultFailure").isNullOrBlank())
+            check(root.delete())
+            db.snapshot(ctx)
+            val first=ctx.versions().single()
+            assertEquals("",dao.read("vaultFailure"))
+            assertEquals(book,Backup.read(first.readBytes(),"test-only"))
+            db.snapshot(ctx)
+            assertEquals(first,ctx.versions().single())
+            check(first.delete())
+            db.snapshot(ctx)
+            val replaced=ctx.versions().single()
+            assertNotEquals(first,replaced)
+            assertEquals(replaced.nameWithoutExtension,dao.read("vaultVerified"))
+            db.snapshot(ctx,true)
+            assertNotEquals(replaced,ctx.versions().single())
+        } finally {
+            ctx.versions().forEach { it.delete() }
+            root.resolve("versions").delete()
+            root.delete()
+            base.deleteSharedPreferences(root.name)
+        }
     }
 
     @Test fun largeDeletionHistory()=scratch { db,_ ->

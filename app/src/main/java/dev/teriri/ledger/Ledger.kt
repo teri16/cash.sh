@@ -77,15 +77,29 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
             checkInput(original!=null && !original.income && refunds.all { it.income } &&
                 refunds.sumOf { it.amount }<=original.amount,"請先處理關聯退款")
         }
-        checkInput(assets >= 0, "資產不足，交易未執行")
+        val balance=assets
+        finance.portfolio().net(balance)
+        checkInput(balance >= 0, "資產不足，交易未執行")
     }
 
     fun summary(day: LocalDate): Summary {
         val month = YearMonth.from(day).toString()
-        val rows = entries.filter { it.date.startsWith(month) }
-        return Summary(assets,rows.sumOf { it.netIncome },rows.sumOf { it.netExpense },
-            rows.filter { it.date==day.toString() && !it.recurring }.sumOf { it.netExpense },
-            rows.filter { it.date==day.toString() && it.recurring }.sumOf { it.netExpense })
+        val date=day.toString()
+        var balance=finance.corrections.fold(settings.opening) { sum,a -> Math.addExact(sum,a.delta) }
+        var income=0L
+        var expense=0L
+        var today=0L
+        var scheduled=0L
+        for(row in entries) {
+            balance=Math.addExact(balance,row.delta)
+            if(!row.date.startsWith(month)) continue
+            income+=row.netIncome
+            expense+=row.netExpense
+            if(row.date==date) {
+                if(row.recurring) scheduled+=row.netExpense else today+=row.netExpense
+            }
+        }
+        return Summary(balance,income,expense,today,scheduled)
     }
 }
 
@@ -183,11 +197,33 @@ fun Book.needsCategory(row:Entry,raw:String):Boolean {
     return row.memo.isNotBlank() && confirmedCategory(row.memo,row.income)==null
 }
 
+private val duplicateWindow=java.time.Duration.ofMinutes(2)
+
+internal fun duplicateSources(existing:List<Entry>,rows:List<Entry?>):Map<Int,String> {
+    val matches=mutableMapOf<Int,String>()
+    val pending=rows.indices.filter { rows[it]!=null && rows[it]?.refundOf==null }
+        .groupBy { rows[it]!!.date }
+    if(pending.isEmpty()) return matches
+    for(previous in existing.asReversed()) {
+        val indices=pending[previous.date] ?: continue
+        for(i in indices) {
+            if(i !in matches && rows[i]!!.resembles(previous))
+                matches[i]="帳本已有 "+previous.date+" "+previous.time.substring(11,16)
+        }
+    }
+    rows.forEachIndexed { i,row ->
+        if(row!=null && i !in matches) {
+            val earlier=(0 until i).firstOrNull { j -> rows[j]?.let(row::resembles)==true }
+            if(earlier!=null) matches[i]="與本批第 ${earlier+1} 筆相同"
+        }
+    }
+    return matches
+}
+
 fun Entry.resembles(other:Entry):Boolean {
     if(id==other.id || date!=other.date || amount!=other.amount || income!=other.income ||
         category!=other.category || refundOf!=null || other.refundOf!=null || memo!=other.memo) return false
-    val seconds=java.time.Duration.between(LocalDateTime.parse(time),LocalDateTime.parse(other.time)).abs().seconds
-    return seconds<=120
+    return java.time.Duration.between(LocalDateTime.parse(time),LocalDateTime.parse(other.time)).abs()<=duplicateWindow
 }
 
 fun Long.expenseText()=if(this<0) "+"+(-this).money() else "−"+money()

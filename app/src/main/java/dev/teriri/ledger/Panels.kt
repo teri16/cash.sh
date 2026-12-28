@@ -87,6 +87,7 @@ fun Panels(vm:CashModel) {
         text={
             Column(Modifier.verticalScroll(key(vm.panel) { rememberScrollState() }),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 when(vm.panel) {
+                    "投資與負債" -> PortfolioPanel(vm,requireNotNull(vm.book))
                     "定期與預定收支" -> SchedulePanel(vm,requireNotNull(vm.book))
                     "完整報表" -> {
                         val lines=remember(vm.book,vm.reportCommand,vm.day) {
@@ -151,7 +152,8 @@ fun Panels(vm:CashModel) {
                     }
                     "確認覆蓋" -> {
                         val snapshot = vm.restore!!
-                        Label("備份共 ${snapshot.entries.size} 筆 · 資產 $"+snapshot.assets.money())
+                        Label("備份共 ${snapshot.entries.size} 筆 · 帳本餘額 $"+snapshot.assets.money())
+                        if(snapshot.finance.valuations.isNotEmpty()) Label(snapshot.finance.portfolio().summary(snapshot.assets),muted,13)
                         Label("將覆蓋目前 ${vm.book?.entries?.size ?: 0} 筆交易及設定，並清除復原紀錄。請先自行備份，覆蓋後無法復原。",coral)
                         var snapshotOn by remember { mutableStateOf(false) }
                         var key by remember { mutableStateOf("") }

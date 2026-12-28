@@ -67,13 +67,16 @@ data class Finance(
     val lastReport:String="",
     val noSpend:Set<String> = emptySet(),
     val prefs:Prefs=Prefs(),
-    val deleted:Set<String> = emptySet()
+    val deleted:Set<String> = emptySet(),
+    val valuations:List<Valuation> = emptyList()
 ) {
     fun today(now:LocalDateTime=LocalDateTime.now()):LocalDate =
         now.toLocalDate().minusDays(if(now.toLocalTime()<LocalTime.parse(cutoff)) 1 else 0)
 
     fun validate() {
         prefs.validate()
+        checkInput(valuations.size<=5000 && valuations.distinctBy { it.key }.size==valuations.size,"估值重複或過多")
+        valuations.forEach { it.validate() }
         deleted.forEach { UUID.fromString(it) }
         LocalTime.parse(cutoff)
         plans.forEach { it.validate() }

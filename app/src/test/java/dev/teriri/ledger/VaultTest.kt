@@ -27,8 +27,29 @@ class VaultTest {
         assertTrue(runCatching { Backup.manualRead(data,"password") }.isFailure)
         assertTrue(runCatching { Backup.manualRead("{}".toByteArray(),null) }.isFailure)
     }
+    @Test fun limitsAreInclusiveAndRejectStalledStreams() {
+        val bytes=byteArrayOf(1,2,3)
+        assertArrayEquals(bytes,bytes.inputStream().bounded(3))
+        assertThrows(BackupTooLarge::class.java) { bytes.inputStream().bounded(2) }
+        val sink=LimitedSink(java.io.ByteArrayOutputStream(),3)
+        sink.write(bytes)
+        assertThrows(BackupTooLarge::class.java) { sink.write(4) }
+        val stalled=object:java.io.InputStream() {
+            override fun read()=-1
+            override fun read(b:ByteArray,off:Int,len:Int)=0
+        }
+        assertThrows(IllegalArgumentException::class.java) { stalled.bounded(3) }
+    }
+
+    @Test fun invalidLedgerCannotBeRestored() {
+        val data=Backup.manual(book.copy(entries=listOf(tea)),null)
+        val bad=data.decodeToString().replace("\"amount\":50","\"amount\":0")
+        assertThrows(IllegalArgumentException::class.java) { Backup.manualRead(bad.toByteArray(),null) }
+    }
+
     @Test fun encryptedRoundTrip() {
         val bytes=Backup.export(book,"eight123")
+        assertEquals("CASH01",String(bytes,0,6,Charsets.US_ASCII))
         assertEquals(book,Backup.read(bytes,"eight123"))
         bytes[bytes.lastIndex]=(bytes.last()+1).toByte()
         assertTrue(runCatching { Backup.read(bytes,"eight123") }.isFailure)

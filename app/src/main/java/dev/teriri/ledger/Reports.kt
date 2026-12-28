@@ -120,7 +120,15 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             if(subset.size!=entries.size) lines.add("資產依全帳本計算")
             line("期初資產",start)
             line("資產校正",changes)
-            line("期末資產",start+changes+entries.filter(span::includes).sumOf(Entry::delta))
+            val closing=start+changes+entries.filter(span::includes).sumOf(Entry::delta)
+            line("期末資產",closing)
+            if(finance.valuations.isNotEmpty()) {
+                val holdings=finance.portfolio(span.end.toString())
+                lines.add("期初與期末資產為帳本餘額，估值採期末前最後紀錄")
+                line("期末投資",holdings.investments)
+                line("期末負債",holdings.debts)
+                line("期末淨資產",holdings.net(closing))
+            }
         }
         "trend" -> {
             val daily=span.days<=31

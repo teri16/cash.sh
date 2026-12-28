@@ -1,6 +1,7 @@
 package dev.teriri.ledger
 
 import androidx.compose.foundation.*
+import kotlinx.coroutines.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,16 +23,25 @@ private fun Key(name:String,enabled:Boolean,action:()->Unit) {
 @Composable
 fun Toolbar(vm:CashModel, book:Book) {
     val prefix=vm.input.trimStart()
-    val suggestions=remember(book,prefix) {
-        if(prefix.isBlank()) emptyList() else {
-            val matches=(commands+book.aliases.keys).filter { it.startsWith(prefix,true) && it!=prefix }
-            matches.filterNot { it.substringBefore(' ') in hiddenKeys }.distinct().take(10)
-        }
+    val assist=remember(book,prefix,vm.day,vm.history) { assist(prefix,book,vm.day,vm.history) }
+    val day=vm.day
+    val extra=key(prefix,book,day) {
+        produceState(emptyList<Completion>()) {
+            if('@' in prefix || "//" in prefix) {
+                delay(100)
+                value=withContext(Dispatchers.Default) { fillOptions(prefix,book,day) }
+            }
+        }.value
     }
-    fun append(text:String) { vm.input=(vm.input+text).take(1200) }
-    if(suggestions.isNotEmpty()) {
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            suggestions.forEach { s -> Key(s,!vm.busy) { vm.input=s } }
+    val suggestions=extra.ifEmpty { assist.choices }
+    fun replace(text:String) { vm.input=text.take(1200); vm.error="" }
+    fun append(text:String) { replace(vm.input+text) }
+    if(suggestions.isNotEmpty() || assist.hint.isNotBlank()) {
+        key(prefix) {
+            Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                suggestions.forEach { s -> Key(s.label,!vm.busy) { replace(s.value) } }
+                if(assist.hint.isNotBlank()) Label(assist.hint,if(assist.warning) amber else muted,13)
+            }
         }
     }
     Row {
@@ -60,11 +70,11 @@ fun Toolbar(vm:CashModel, book:Book) {
                         listOf("+","-","×","÷","(",")","@","//",";") else listOf("Tab","+","-","@","/","~","=",";")
                     keys.forEach { key ->
                         Key(key,!vm.busy) {
-                            if(key=="Tab") vm.input=(suggestions.firstOrNull() ?: vm.input).trimEnd()+" "
+                            if(key=="Tab") replace((suggestions.firstOrNull()?.value ?: vm.input).trimEnd()+" ")
                             else append(key)
                         }
                     }
-                    Key("Clear",!vm.busy) { vm.input="" }
+                    Key("Clear",!vm.busy) { replace("") }
                 }
             }
         }
@@ -76,11 +86,12 @@ fun CommandPanel(vm:CashModel) {
     when(vm.panel) {
         "指令歷史" -> {
             Field("搜尋指令",vm.input) { vm.input=it }
-            vm.history.forEachIndexed { i,cmd ->
-                if(cmd.contains(vm.input,true)) Label("${i+1}  $cmd",blue,14,
+            val hits=remember(vm.history,vm.input) { historyMatches(vm.history,vm.input) }
+            hits.forEach { (i,cmd) ->
+                Label("${i+1}  $cmd",blue,14,
                     Modifier.fillMaxWidth().clickable { vm.input=""; vm.panel=""; vm.settingsOpen=false; vm.replay(cmd) }.padding(8.dp))
             }
-            if(vm.history.isEmpty()) Label("尚無指令紀錄",muted)
+            if(hits.isEmpty()) Label(if(vm.history.isEmpty()) "尚無指令紀錄" else "找不到相符指令",muted)
         }
         "快捷列" -> {
             var value by remember { mutableStateOf(vm.shortcuts.joinToString(" ")) }
@@ -98,15 +109,15 @@ fun CommandPanel(vm:CashModel) {
             Button(enabled=!vm.busy,onClick=vm::confirmDelete) { Text("Delete") }
         }
         "批次記帳" -> {
-            val rows=remember(vm.batchLines) { vm.batchLines.map { runCatching { vm.parseBatch(it) } } }
+            val rows=remember(vm.batchLines,vm.book,vm.day) { vm.batchLines.map { runCatching { vm.parseBatch(it) } } }
+            val warnings=remember(rows,vm.book) { duplicateSources(vm.book!!.entries,rows.map { it.getOrNull() }) }
+            var reviewed by remember(rows,vm.book) { mutableStateOf(false) }
             vm.batchLines.forEachIndexed { i,line ->
                 Field("第 ${i+1} 筆",line) { value -> vm.batchLines=vm.batchLines.toMutableList().apply { set(i,value) } }
                 val row=rows[i].getOrNull()
                 if(row!=null) {
                     Label(row.date+"  "+row.line(),mint,13)
-                    if(remember(rows,vm.book,i) { vm.book!!.entries.any(row::resembles) ||
-                        rows.take(i).any { it.getOrNull()?.resembles(row)==true } })
-                        Label("可能重複記帳，請核對",amber,13)
+                    warnings[i]?.let { Label("可能重複記帳 · "+it,amber,13) }
                     if(!row.income && row.amount>vm.book!!.settings.limit) Label("超過單筆支出門檻",coral)
                 } else {
                     Label(rows[i].exceptionOrNull()?.message ?: "請檢查輸入",coral,13)
@@ -121,7 +132,14 @@ fun CommandPanel(vm:CashModel) {
                 }
                 if(rows.size>1) TextButton(onClick={ vm.batchLines=vm.batchLines.filterIndexed { j,_ -> j!=i } }) { Text("Skip") }
             }
-            Button(enabled=!vm.busy && rows.all { it.isSuccess },onClick=vm::confirmBatch) { Text("Confirm · ${rows.size}") }
+            if(warnings.isNotEmpty()) {
+                Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
+                    Checkbox(checked=reviewed,onCheckedChange={reviewed=it},enabled=!vm.busy)
+                    Label("已核對 ${warnings.size} 筆可能重複的交易，仍要入帳",amber,13)
+                }
+            }
+            Button(enabled=!vm.busy && rows.all { it.isSuccess } && (warnings.isEmpty() || reviewed),
+                onClick={vm.confirmBatch(rows.map { it.getOrThrow() })}) { Text("Confirm · ${rows.size}") }
         }
     }
 }

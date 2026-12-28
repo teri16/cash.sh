@@ -170,7 +170,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 }
                 if(alerts.isNotEmpty() && (first || notice!=null || !messages.contains(alerts))) log(alerts)
             } catch (e: Exception) {
-                error = if (e is IllegalArgumentException && failure == "操作失敗，請重試")
+                error = if(e is BackupTooLarge) e.message.orEmpty() else if (e is IllegalArgumentException && failure == "操作失敗，請重試")
                     e.message ?: failure else failure
             } finally { busy = false }
         }
@@ -209,9 +209,10 @@ class CashModel(app: Application): AndroidViewModel(app) {
     }
 
     fun save(e: Entry, confirmed: Boolean = false) {
-        if(!confirmed && old==null && book?.entries?.any(e::resembles)==true) {
+        val match=if(!confirmed && old==null) book?.entries?.asReversed()?.firstOrNull(e::resembles) else null
+        if(match!=null) {
             val warning=if(!e.income && e.amount>book!!.settings.limit) "\n另已超過單筆支出門檻" else ""
-            ask("可能重複記帳",e.date+"  "+e.line()+"\n兩分鐘內已有相同交易，仍要新增嗎？"+warning) { save(e,true) }
+            ask("可能重複記帳",e.date+"  "+e.line()+"\n帳本已有 ${match.time.substring(11,16)} 的相同交易（兩分鐘內），仍要新增嗎？"+warning) { save(e,true) }
             return
         }
         if (!e.income && e.amount > book!!.settings.limit && !confirmed) {
@@ -222,12 +223,12 @@ class CashModel(app: Application): AndroidViewModel(app) {
         val previous = old
         run {
             val saved=db.modify(previous, e.asCategoryEntry())
-            val sum=saved.summary(day)
+            val sum=if(saved.finance.prefs.feedback==0) null else saved.summary(day)
             val notice="✓ "+e.line()
             when(saved.finance.prefs.feedback) {
                 0 -> notice
-                1 -> notice+"\n今日支出 "+sum.today.money()
-                else -> notice+"\n"+e.date+" "+e.time.substring(11,16)+"\n今日支出 "+sum.today.money()+" · 總資產 "+sum.assets.money()
+                1 -> notice+"\n今日支出 "+sum!!.today.money()
+                else -> notice+"\n"+e.date+" "+e.time.substring(11,16)+"\n今日支出 "+sum!!.today.money()+" · 帳本餘額 "+sum.assets.money()
             }
         }
     }
@@ -244,8 +245,8 @@ class CashModel(app: Application): AndroidViewModel(app) {
         return entry.asCategoryEntry()
     }
 
-    fun confirmBatch() {
-        val items=batchLines.map { parseBatch(it) }
+    fun confirmBatch(items:List<Entry>) {
+        if(busy || items.isEmpty() || items.size!=batchLines.size) return
         run {
             db.batch(emptyList(),items)
             "✓ 已新增 ${items.size} 筆 · 合計 ${items.sumOf { it.delta }.money()}"
@@ -278,6 +279,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
             if (entered=="!!" || entered.matches(Regex("![0-9]+"))) {
                 val n=if(entered=="!!") 1 else entered.drop(1).toIntOrNull() ?: 0
                 replay(requireNotNull(history.getOrNull(n-1)) { "找不到歷史指令" })
+                return
+            }
+            if(entered.startsWith('!')) {
+                input=entered.drop(1).trim()
+                panel="指令歷史"
                 return
             }
             val cmd=if(entered=="set") entered else expand(entered,current.aliases)
@@ -431,7 +437,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
 
     fun export(uri: Uri, password: String?) = run("無法寫入備份，請確認剩餘空間及權限") {
         val bytes = Backup.manual(db.runInTransaction<Book> { requireNotNull(db.load()) }, password)
-        require(bytes.size <= 32*1024*1024)
+        require(bytes.size <= BACKUP_LIMIT)
         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
         val verified=runCatching { resolver.openInputStream(uri)?.use { it.matchesBackup(bytes) } }.getOrNull()
         when(verified) {
@@ -443,27 +449,32 @@ class CashModel(app: Application): AndroidViewModel(app) {
 
     fun preview(uri: Uri, password: String?) {
         if (busy) return
+        restore=null
         busy = true
         error = ""
         viewModelScope.launch {
             try {
                 restore = withContext(Dispatchers.IO) {
-                    val bytes = java.io.ByteArrayOutputStream()
-                    requireNotNull(resolver.openInputStream(uri)).use { stream ->
-                        val buf = ByteArray(8192)
-                        while (true) {
-                            val n = stream.read(buf)
-                            if (n < 0) break
-                            require(bytes.size() + n <= 32*1024*1024)
-                            bytes.write(buf,0,n)
-                        }
-                    }
-                    Backup.manualRead(bytes.toByteArray(),password)
+                    val bytes=requireNotNull(resolver.openInputStream(uri)).use { it.bounded(BACKUP_LIMIT) }
+                    Backup.manualRead(bytes,password)
                 }
                 panel = "確認覆蓋"
-            } catch (_: Exception) { error = "無法還原，請檢查密碼、版本或檔案完整性" }
+            } catch(e:BackupTooLarge) { error=e.message.orEmpty() }
+            catch (_: Exception) { error = "無法還原，請檢查密碼、版本或檔案完整性" }
             finally { busy = false }
         }
+    }
+
+    suspend fun vaultHealth()=withContext(Dispatchers.IO) {
+        val dao=db.journal()
+        val failure=dao.read("vaultFailure").orEmpty()
+        val last=dao.read("vaultVerified")?.toLongOrNull()
+        val status=when {
+            last==null -> "尚無驗證紀錄"
+            getApplication<android.app.Application>().versions().none { it.name=="$last.ledger" && it.length()>50 } -> "上次備份檔遺失，請重新備份"
+            else -> "上次驗證 "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(last))
+        }
+        listOf(failure,status).filter { it.isNotEmpty() }.joinToString(" · ")
     }
 
     suspend fun vaultSettings()=withContext(Dispatchers.IO) {
@@ -473,6 +484,8 @@ class CashModel(app: Application): AndroidViewModel(app) {
     fun vault(password:String,days:String,keep:String)=run {
         db.runInTransaction {
             val dao=db.journal()
+            dao.write(TerminalRecord("vaultVerified",""))
+            dao.write(TerminalRecord("vaultFailure",""))
             if(password.isEmpty()) dao.removeVault()
             else {
                 dao.write(TerminalRecord("vaultPassword",password))
@@ -484,12 +497,16 @@ class CashModel(app: Application): AndroidViewModel(app) {
         if(password.isEmpty()) "✓ 已停用自動備份" else "✓ 已建立並驗證加密備份"
     }
     fun localPreview(file:java.io.File,password:String) {
+        if(busy) return
+        error=""
+        restore=null
         busy=true
         viewModelScope.launch {
             try {
-                restore=withContext(Dispatchers.IO){Backup.read(file.readBytes(),password)}
+                restore=withContext(Dispatchers.IO){Backup.read(file.inputStream().use { it.bounded(BACKUP_LIMIT) },password)}
                 panel="確認覆蓋"
-            } catch(_:Exception){ error="請確認備份密碼及檔案完整性" }
+            } catch(e:BackupTooLarge) { error=e.message.orEmpty() }
+            catch(_:Exception){ error="請確認備份密碼及檔案完整性" }
             finally { busy=false }
         }
     }

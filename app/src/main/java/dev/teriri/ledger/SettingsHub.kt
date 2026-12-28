@@ -28,7 +28,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         if(vm.panel.isEmpty() && !vm.busy) {
             runCatching {
                 val (enabled,days,keep)=vm.vaultSettings()
-                local=if(enabled) "每 $days 天 · 保留 $keep 份" else "未啟用"
+                local=if(enabled) "每 $days 天 · 保留 $keep 份 · "+vm.vaultHealth() else "未啟用"
                 cloud=vm.driveDb { db ->
                     val cfg=db.cloud()
                     when {
@@ -52,7 +52,8 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("帳本與預算","預算警告",f.thresholds.joinToString(" / ") { "$it%" },"warn","預算警告"),
         SettingLink("帳本與預算","單筆支出提醒",b.settings.limit.money(),"limit","單筆支出提醒"),
         SettingLink("帳本與預算","帳務換日時間",f.cutoff,"cutoff","帳務換日時間"),
-        SettingLink("帳本與預算","資產校正","目前資產 "+b.assets.money(),"asset","資產校正"),
+        SettingLink("帳本與預算","投資與負債","手動更新市值、未償餘額與淨資產","asset","投資與負債"),
+        SettingLink("帳本與預算","資產校正","帳本餘額 "+b.assets.money(),"asset set","資產校正"),
         SettingLink("帳本與預算","定期與預定收支","${f.plans.count { !it.cancelled }} 個項目","sub","定期與預定收支"),
         SettingLink("分類與指令","收支分類","新增、改名或合併分類","cat","收支分類"),
         SettingLink("分類與指令","常用分類與備註","排序、顏色、釘選與隱藏","pin","常用分類與備註"),
@@ -138,8 +139,8 @@ fun SettingForm(vm:CashModel,b:Book) {
         "預算警告" -> Field("警告百分比，以空格分隔",value){value=it}
         "帳務換日時間" -> Field("每日換日時間 HH:mm",value){value=it}
         "資產校正" -> {
-            Label("目前資產 "+b.assets.money())
-            Field("校正後資產",value,true){value=it}
+            Label("帳本餘額 "+b.assets.money()+" · 不含投資與負債")
+            Field("校正後帳本餘額",value,true){value=it}
             Field("原因（選填）",second){second=it}
         }
         "收支分類","分類規則","指令別名" -> {

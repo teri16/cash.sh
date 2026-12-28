@@ -130,15 +130,25 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
     fun index(s:String?)=(s?.toIntOrNull() ?: 0)-1
     when(verb) {
         "asset" -> when(action) {
-            null -> log("總資產  "+current.assets.money()+"\n初始資產  "+current.settings.opening.money())
+            null -> panel="投資與負債"
+            "list" -> log(f.portfolio().summary(current.assets)+"\n初始資產 "+current.settings.opening.money())
+            "invest","debt" -> {
+                checkInput(args.size>=4,"格式：asset $action 名稱 餘額")
+                reviewValue(current,action=="debt",args.drop(2).dropLast(1).joinToString(" "),args.last())
+            }
+            "values" -> {
+                val items=f.valuations.sortedByDescending { it.date }
+                log(items.take(50).joinToString("\n") { it.date+" "+it.type+" "+it.name+" "+it.amount.money() }
+                    .ifBlank { "尚無估值紀錄" }+if(items.size>50) "\n僅顯示最近 50 筆" else "")
+            }
             "history" -> log(f.corrections.joinToString("\n") { it.date+"  "+it.delta.money()+"  "+it.note }.ifBlank { "無校正紀錄" })
             "set" -> {
                 val target=amount(args.getOrNull(2))
-                ask("校正資產",current.assets.money()+" → "+target.money()+"\n不列入收支統計") {
+                ask("校正帳本餘額",current.assets.money()+" → "+target.money()+"\n不列入收支統計") {
                     change("✓ 資產已校正") { it.adjust(target,now,args.drop(3).joinToString(" ")) }
                 }
             }
-            else -> error="asset set 金額 · asset history"
+            else -> error="asset invest / debt 名稱 餘額 · asset list / values / history · asset set 金額"
         }
         "refund" -> {
             checkInput(visible,"請先查詢交易")

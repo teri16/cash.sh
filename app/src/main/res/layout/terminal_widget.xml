@@ -1,4 +1,5 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:background="#0B1017" android:padding="8dp">
+<!-- RemoteViews is hosted by the launcher, outside the Activity window. -->
+<LinearLayout xmlns:tools="http://schemas.android.com/tools" tools:ignore="Overdraw" xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:background="#0B1017" android:padding="8dp">
 <TextView android:id="@+id/overview" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent" android:gravity="center_vertical" android:textColor="#6EF8BD" android:fontFamily="monospace" android:textSize="14sp"/>
 <TextView android:id="@+id/quick" android:layout_width="48dp" android:layout_height="match_parent" android:gravity="center" android:textColor="#79C0FF" android:text="@string/widget_add" android:fontFamily="monospace"/>
 </LinearLayout>
