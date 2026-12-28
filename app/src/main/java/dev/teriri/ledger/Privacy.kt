@@ -64,14 +64,15 @@ fun PrivacyPanel(vm:CashModel) {
     TextButton(onClick={secure=!secure}) { Text("禁止截圖與最近使用預覽："+if(secure) "開" else "關") }
     if(android.os.Build.VERSION.SDK_INT>=33) TextButton(onClick={recent=!recent}) { Text("額外隱藏多工預覽："+if(recent) "開" else "關") }
     Label("遺失自訂 PIN 將無法開啟帳本，請先另存加密備份。",coral,13)
-    Field("自訂 PIN（6–12 位數）",pin,secret=true){pin=it}
-    Field("再次輸入",second,secret=true){second=it}
+    Field("自訂 PIN（6–12 位數）",pin,secret=true){if(!busy) pin=it}
+    Field("再次輸入",second,secret=true){if(!busy) second=it}
     Button(enabled=!busy && pin==second && pin.matches(Regex("[0-9]{6,12}")),onClick={
+        val submitted=pin
         busy=true
-        scope.launch {
+        scope.launch(Dispatchers.Main.immediate) {
             val key=withContext(Dispatchers.Default) {
                 val salt=ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
-                Base64.encodeToString(salt+hashPin(pin,salt),Base64.NO_WRAP)
+                Base64.encodeToString(salt+hashPin(submitted,salt),Base64.NO_WRAP)
             }
             save("pin",key)
         }
@@ -93,16 +94,17 @@ fun Unlock(host:MainActivity) {
         if(store.getString("mode","off")=="device") {
             Button(onClick={host.authenticate { host.locked=false }}) { Text("解鎖") }
         } else {
-            Field("PIN",pin,secret=true) {pin=it}
+            Field("PIN",pin,secret=true) {if(!busy) pin=it}
             Label(error,coral)
             Button(enabled=!busy,onClick={
                 if(store.getLong("until",0)>System.currentTimeMillis()) error="請稍後重試"
                 else {
+                    val submitted=pin
                     busy=true
-                    scope.launch {
+                    scope.launch(Dispatchers.Main.immediate) {
                         val key=Base64.decode(store.getString("pin",""),Base64.NO_WRAP)
                         val ok=withContext(Dispatchers.Default) {
-                            MessageDigest.isEqual(key.copyOfRange(16,key.size),hashPin(pin,key.copyOf(16)))
+                            MessageDigest.isEqual(key.copyOfRange(16,key.size),hashPin(submitted,key.copyOf(16)))
                         }
                         val fails=if(ok) 0 else store.getInt("fails",0)+1
                         store.edit { putInt("fails",fails).putLong("until",if(fails>=5) System.currentTimeMillis()+30000 else 0) }
