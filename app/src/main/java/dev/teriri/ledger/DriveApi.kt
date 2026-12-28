@@ -31,8 +31,13 @@ internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String
     val id=upload(bytes,ledger,keep!=null)
     check(bytes.contentEquals(download(id))) { "verification" }
     if(keep==null) return true
-    val old=versions().filter { it.id!=id && it.auto && it.owner==ledger }.distinctBy { it.id }
-        .sortedByDescending { java.time.Instant.parse(it.created) }.drop(keep-1)
+    val old=runCatching {
+        val files=versions().filter { it.auto && it.owner==ledger }.distinctBy { it.id }
+        val verified=files.singleOrNull { it.id==id } ?: return false
+        val created=java.time.Instant.parse(verified.created)
+        files.filter { java.time.Instant.parse(it.created).isBefore(created) }
+            .sortedByDescending { java.time.Instant.parse(it.created) }.drop(keep-1)
+    }.getOrElse { return false }
     for(file in old) {
         if(!active()) return false
         if(runCatching { trash(file.id) }.isFailure) return false

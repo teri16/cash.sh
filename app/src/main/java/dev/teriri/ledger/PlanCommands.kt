@@ -6,8 +6,12 @@ import java.util.UUID
 
 fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
     val flags=Regex("""(?:^|\s)(manual|auto|lead=\d+|end=\S+)(?=\s|$)""")
-    val args=flags.findAll(raw).map { it.groupValues[1] }.toList()
-    val text=flags.replace(raw,"").trim()
+    val main=raw.substringBefore("//").trim()
+    val memo=if("//" in raw) " //"+raw.substringAfter("//") else ""
+    val args=flags.findAll(main).map { it.groupValues[1] }.toList()
+    checkInput(args.count { it=="manual" || it=="auto" }<=1 &&
+        args.count { it.startsWith("lead=") }<=1 && args.count { it.startsWith("end=") }<=1,"排程選項不可重複")
+    val text=flags.replace(main,"").trim()
     val token=text.substringBefore(' ')
     var body=text.substringAfter(' ',"")
     var anchor=0
@@ -59,13 +63,16 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
                 "weekly" -> "每週"+"一二三四五六日".getOrNull((date.toIntOrNull() ?: 0)-1).let { requireNotNull(it) }
                 else -> "每年"+date.replace("/","月")+"日"
             }
-            return schedule("$prefix $item $value "+args.joinToString(" "),book,today)
+            return schedule("$prefix $item $value "+args.joinToString(" ")+memo,book,today)
         }
     }
-    val floating=body.contains('?')
-    if(floating) body=body.replace("?","1")
-    val row=parseEntry(body,book)
-    val category=row.category.ifBlank { if(row.item in listOf("Netflix","ChatGPT","Spotify")) "訂閱" else "其他" }
+    val amountPart=body.substringBefore('@')
+    val placeholder=Regex("""(?<!\S)([+-]?)\?(?!\S)""")
+    val floating=placeholder.containsMatchIn(amountPart)
+    checkInput(placeholder.findAll(amountPart).count()<=1,"只能指定一個浮動金額")
+    if(floating) body=placeholder.replace(amountPart) { it.groupValues[1]+"1" }+body.removePrefix(amountPart)
+    val row=parseEntry(body+memo,book)
+    val category=(if('@' in body) row.category else book.confirmedCategory(row.memo,row.income) ?: row.category).ifBlank { if(row.item in listOf("Netflix","ChatGPT","Spotify")) "訂閱" else "其他" }
     return Schedule(row.item.ifBlank { category },if(floating) null else row.amount,row.income,category,first.toString(),
         unit,interval,anchor,args.firstOrNull { it.startsWith("end=") }?.drop(4),
         !floating && "manual" !in args,args.firstOrNull { it.startsWith("lead=") }?.drop(5)?.toInt() ?: 1,
@@ -102,13 +109,16 @@ fun CashModel.plan(p:Schedule,existing:Schedule?=null) {
     val preview=requireNotNull(book).replacePlan(existing,p,day)
     val rule=preview.finance.plans.first { it.id==(existing?.id ?: p.id) }
     val next=preview.outstanding(day).firstOrNull { it.rule.id==rule.id }
-    val detail=p.text()+" · "+p.category+"\n開始 "+p.start+" · "+p.frequency()+
+    val detail=p.text()+" · "+p.category+"\n開始 "+p.start+" · "+p.frequency()+(p.end?.let { " · 至 "+it } ?: "")+
         "\n"+(if(p.automatic && p.amount!=null) "自動入帳" else "手動確認")+" · 提前 "+p.lead+" 天"+
         "\n"+(if(rule.paused) "已暫停" else next?.let { "下次 "+it.date } ?: "無後續排程")
     ask("確認排程",detail) {
         change("✓ 已儲存排程") { it.replacePlan(existing,p,day) }
     }
 }
+
+fun paymentValue(args:List<String>,rule:Schedule):Long? =
+    if(args.size<=3) rule.amount else Calculator(args.drop(3).joinToString(" ")).amount()
 
 fun CashModel.financeCommand(cmd:String, current:Book) {
     val args=cmd.split(Regex("""\s+"""))
@@ -133,15 +143,17 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
         "refund" -> {
             checkInput(visible,"請先查詢交易")
             val row=requireNotNull(rows.getOrNull(index(action))) { "請指定退款的交易編號" }
-            val credit=current.refund(row,amount(args.getOrNull(2)),now)
+            val credit=current.refund(row,Calculator(args.drop(2).joinToString(" ")).amount(),now)
             ask("確認退款",credit.line()+"\n抵銷本月支出") { addCredit(credit) }
         }
         "cutoff" -> {
-            val clock=LocalTime.parse(action ?: "00:00")
+            checkInput(args.size==2,"格式：cutoff 04:00")
+            val clock=LocalTime.parse(requireNotNull(action))
             checkInput(clock.second==0 && clock.nano==0,"格式：cutoff 04:00")
             change("✓ 換日時間 $clock") { it.copy(finance=it.finance.copy(cutoff=clock.toString())) }
         }
         "limit" -> {
+            checkInput(args.size==2,"格式：limit 5000")
             val value=amount(action)
             checkInput(value>0,"門檻必須大於零")
             limit(value)
@@ -153,7 +165,10 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
                 checkInput(thresholds.isNotEmpty(),"例：budget warn 70 90 100")
                 change("✓ 已設定警告比例") { it.copy(finance=it.finance.copy(thresholds=thresholds)) }
             }
-            "set" -> budget(amount(args.getOrNull(2)),args.getOrNull(3)=="next")
+            "set" -> {
+                checkInput(args.size==3 || (args.size==4 && args.last()=="next"),"格式：budget set 金額 [next]")
+                budget(amount(args.getOrNull(2)),args.getOrNull(3)=="next")
+            }
             else -> error="budget set 金額 [next] · budget warn 70 90 100"
         }
         "sub" -> when(action) {
@@ -161,12 +176,13 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
             "add" -> plan(schedule(cmd.substringAfter("add "),current,day))
             else -> {
                 val rule=requireNotNull(f.plans.getOrNull(index(args.getOrNull(2)))) { "請輸入 sub 顯示的編號" }
+                checkInput(action in listOf("pay","edit") || args.size==3,"請檢查排程指令的參數")
                 val due=current.outstanding(day).firstOrNull { it.rule.id==rule.id }
                 when(action) {
                     "pay","skip" -> {
                         val period=requireNotNull(due) { "沒有待處理項目" }
                         checkInput(action=="skip" || period.date<=day,"尚未到期")
-                        val value=args.getOrNull(3)?.let { Calculator(it).amount() } ?: rule.amount
+                        val value=paymentValue(args,rule)
                         checkInput(action=="skip" || value!=null,"請輸入金額，例如 sub pay 1 500")
                         ask(if(action=="skip") "跳過本期" else "確認入帳",period.date.toString()+" "+rule.memo.ifBlank { rule.category }+" "+(value?.money()?:"")) {
                             change("✓ 已處理本期") { it.pay(period,value,action=="skip") }
@@ -174,6 +190,8 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
                     }
                     "pause","resume","rm" -> {
                         checkInput(!rule.cancelled,"排程已取消")
+                        checkInput(action!="resume" || rule.paused,"排程已在執行中")
+                        checkInput(action!="pause" || !rule.paused,"排程已暫停")
                         ask("變更排程","$action · "+rule.text()+"\n歷史交易將保留") {
                             change("✓ 排程已更新") { b ->
                                 checkInput(rule in b.finance.plans,"排程已變更")

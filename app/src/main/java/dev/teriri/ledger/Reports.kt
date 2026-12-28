@@ -8,7 +8,9 @@ import kotlin.math.roundToLong
 data class Period(val start:LocalDate,val end:LocalDate) {
     init { checkInput(start<=end,"日期區間無效") }
     val days get()=ChronoUnit.DAYS.between(start,end)+1
-    fun includes(row:Entry) = row.date>=start.toString() && row.date<=end.toString()
+    private val first=start.toString()
+    private val last=end.toString()
+    fun includes(row:Entry) = row.date>=first && row.date<=last
 }
 
 fun reportPeriod(arg:String,now:LocalDate,week:Int=7):Period {
@@ -53,13 +55,21 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
     val span=if(mode=="trend" && period.isEmpty()) Period(now.withDayOfMonth(1).minusMonths(5),now)
         else reportPeriod(scope,now,week)
     val category=args.firstOrNull { it.startsWith('@') }?.drop(1)
-    val subset=entries.filter { ("--daily" !in args || !it.recurring) &&
-        (("sub" !in args && "--sub" !in args) || it.recurring) && (category==null || it.category==category) }
+    val dailyOnly="--daily" in args
+    val scheduledOnly="sub" in args || "--sub" in args
+    checkInput(!dailyOnly || !scheduledOnly,"請分開查詢日常與定期收支")
+    checkInput(args.count { it.startsWith('@') }<=1 && category?.isBlank()!=true,"請指定一個有效分類")
+    val subset=if(!dailyOnly && !scheduledOnly && category==null) entries else entries.filter {
+        (!dailyOnly || !it.recurring) && (!scheduledOnly || it.recurring) && (category==null || it.category==category)
+    }
     val rows=subset.filter(span::includes)
     val incoming=rows.sumOf(Entry::netIncome)
     val spent=rows.sumOf(Entry::netExpense)
     val regular=rows.filter { it.recurring }.sumOf(Entry::netExpense)
     val costs=rows.filter { it.netExpense!=0L }
+    val refunded=costs.mapNotNullTo(hashSetOf()) { it.refundOf }
+    val originals=if(refunded.isEmpty()) emptyMap() else entries.filter { it.id in refunded }.associateBy { it.id }
+    fun spendingLabel(row:Entry,fallback:String)=(originals[row.refundOf] ?: row).memo.ifBlank { fallback }
     val lines=mutableListOf("${span.start} ~ ${span.end} · TWD")
     fun line(title:String,value:Long) { lines.add(title+"  "+value.money()) }
     line("收入",incoming)
@@ -68,24 +78,26 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
     lines.add("儲蓄率  "+percent(incoming-spent,incoming))
     when(mode) {
         "compare" -> {
-            checkInput(YearMonth.from(span.start)==YearMonth.from(span.end),"月份比較請輸入 stat compare 2026/12")
+            val across=YearMonth.from(span.start)!=YearMonth.from(span.end)
             val prev=YearMonth.from(span.start).minusMonths(1)
-            val other=if("--full" in args) Period(prev.atDay(1),prev.atEndOfMonth())
+            val other=if(across) {
+                checkInput("--full" !in args,"整月比較請選擇單一月份")
+                Period(span.start.minusDays(span.days),span.start.minusDays(1))
+            } else if("--full" in args) Period(prev.atDay(1),prev.atEndOfMonth())
                 else Period(span.start.minusMonths(1),span.end.minusMonths(1))
             val previous=subset.filter(other::includes)
             lines.add("比較基準  ${other.start} ~ ${other.end}")
             val prior=previous.sumOf(Entry::netExpense)
-            line("上月支出",prior)
+            line(if(across) "前期支出" else "上月支出",prior)
             lines.add("支出變化  "+(spent-prior).money()+" · "+percent(spent-prior,prior))
             line("收入變化",incoming-previous.sumOf(Entry::netIncome))
-            (previous+rows).map(Entry::category).distinct().forEach { cat ->
-                val delta=rows.filter { it.category==cat }.sumOf(Entry::netExpense)-
-                    previous.filter { it.category==cat }.sumOf(Entry::netExpense)
-                if(delta!=0L) line(cat,delta)
-            }
+            val changes=linkedMapOf<String,Long>()
+            previous.forEach { changes[it.category]=(changes[it.category] ?: 0L)-it.netExpense }
+            rows.forEach { changes[it.category]=(changes[it.category] ?: 0L)+it.netExpense }
+            changes.forEach { (cat,delta) -> if(delta!=0L) line(cat,delta) }
         }
         "top" -> {
-            val grouped=costs.groupBy { it.memo.ifBlank { it.category } }
+            val grouped=costs.groupBy { spendingLabel(it,it.category) }.filterValues { list -> list.any { !it.income } }
             val ranking=mapOf<String,(List<Entry>)->Long>(
                 "amount" to { it.sumOf(Entry::netExpense) },
                 "count" to { list -> list.count { !it.income }.toLong() },
@@ -130,14 +142,15 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             line("日均消費",(spent.toDouble()/span.days).roundToLong())
             line("交易筆數",rows.size.toLong())
             lines.add("── "+if(category==null) "支出分類" else "備註明細")
-            costs.groupBy { if(category==null) it.category else it.memo.ifBlank { "無備註" } }.mapValues { it.value.sumOf(Entry::netExpense) }
+            costs.groupBy { if(category==null) it.category else spendingLabel(it,"無備註") }.mapValues { it.value.sumOf(Entry::netExpense) }
                 .entries.sortedByDescending { it.value }.forEach { (name,value) ->
                     lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
                 }
             if(scope=="year" || scope.matches(Regex("""\d{4}"""))) {
                 lines.add("月份   收入 / 支出 / 結餘")
+                val byMonth=rows.groupBy { it.date.substring(5,7).toInt() }
                 for(m in 1..span.end.monthValue) {
-                    val monthly=rows.filter { LocalDate.parse(it.date).monthValue==m }
+                    val monthly=byMonth[m].orEmpty()
                     val income=monthly.sumOf(Entry::netIncome)
                     val out=monthly.sumOf(Entry::netExpense)
                     lines.add("$m 月  "+income.money()+"/"+out.money()+"/"+(income-out).money())

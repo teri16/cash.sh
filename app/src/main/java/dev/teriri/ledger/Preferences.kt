@@ -26,13 +26,17 @@ data class Prefs(
     val bold:Boolean=false,val space:Int=7,val margin:Int=14,val large:Int=31,
     val zoom:Boolean=true,val week:Int=7,val feedback:Int=0,val quick:Int=9,
     val incomeOptions:List<String> = incomeCategories,
-    val rows:Int=1,val keyboard:Boolean=false,val categories:List<String> = expenseCategories
+    val rows:Int=1,val keyboard:Boolean=false,val categories:List<String> = expenseCategories,
+    val categoryOrder:List<String> = emptyList(), val categoryTint:Map<String,String> = emptyMap(),
+    val pinnedNotes:List<String> = emptyList(), val hiddenNotes:Set<String> = emptySet()
 ) {
     fun validate() {
         checkInput(palette.matches(Regex("[0-9a-fA-F]{6}( [0-9a-fA-F]{6}){7}")) &&
             font in 11..21 && face in 0..2 && space in 2..12 && margin in 4..28 && large in 20..40 &&
             week in 1..7 && feedback in 0..2 && quick in 1..24 && rows in 1..3 &&
             categories.isNotEmpty() && incomeOptions.isNotEmpty() && (categories+incomeOptions).all { it.isNotBlank() && it.length<=32 },"設定值超出範圍")
+        checkInput((categoryOrder+categoryTint.keys).all { it.length in 2..33 } &&
+            (pinnedNotes+hiddenNotes).all { it.length in 2..325 },"分類或備註偏好格式錯誤")
         val colors=palette.split(" ")
         checkInput(colors.drop(1).none { it.equals(colors.first(),true) },"文字、分隔線及背景需使用不同顏色")
     }

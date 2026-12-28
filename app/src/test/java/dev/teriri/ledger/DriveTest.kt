@@ -13,12 +13,19 @@ class DriveTest {
         var damaged=false
         val removed=mutableListOf<String>()
         var failCleanup=false
+        var listingFailed=false
+        var hideNew=false
+        var concurrent=false
         override fun account()="owner" to "me"
-        override fun versions()=(1..6).map {
+        override fun versions():List<CloudFile> {
+            check(!listingFailed)
+            return (1..6).map {
             CloudFile("v$it","name","2026-01-0${it}T00:00:00Z",ledger,true)
         }+listOf(CloudFile("manual","name","2025-01-01T00:00:00Z",ledger,false),
             CloudFile("foreign","name","2025-01-01T00:00:00Z","other",true),
-            CloudFile("new","name","2026-02-01T00:00:00Z",ledger,true))
+            CloudFile("new","name","2026-02-01T00:00:00Z",ledger,true)).filterNot { hideNew && it.id=="new" }+
+            if(concurrent) listOf(CloudFile("newer","other device","2026-02-02T00:00:00Z",ledger,true)) else emptyList()
+        }
         override fun upload(bytes:ByteArray,ledger:String,auto:Boolean):String {
             sent=bytes
             return "new"
@@ -66,6 +73,18 @@ class DriveTest {
         val cloud=Fake().apply { failCleanup=true }
         assertFalse(cloud.storeVerified(book,key,"owner",1))
         assertEquals(book,Backup.read(cloud.sent!!,key))
+    }
+    @Test fun cleanupNeverTrashesNewerDeviceUpload() {
+        val cloud=Fake().apply { concurrent=true }
+        assertTrue(cloud.storeVerified(book,key,"owner",1))
+        assertEquals(6,cloud.removed.size)
+        assertFalse("newer" in cloud.removed)
+    }
+    @Test fun incompleteListingSkipsCleanup() {
+        for(cloud in listOf(Fake().apply { listingFailed=true },Fake().apply { hideNew=true })) {
+            assertFalse(cloud.storeVerified(book,key,"owner",1))
+            assertTrue(cloud.removed.isEmpty())
+        }
     }
     @Test fun sizeLimit() {
         assertEquals(10,ByteArrayInputStream(ByteArray(10)).bounded(10).size)

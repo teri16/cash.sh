@@ -1,6 +1,7 @@
 package dev.teriri.ledger
 
 import androidx.activity.compose.BackHandler
+import androidx.core.net.toUri
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -15,7 +16,8 @@ private data class SettingLink(val section:String,val title:String,val value:Str
 fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     val f=b.finance
     val p=f.prefs
-    val store=LocalHost.current.privacy
+    val host=LocalHost.current
+    val store=host.privacy
     var search by remember { mutableStateOf("") }
     var local by remember { mutableStateOf("讀取中…") }
     var cloud by remember { mutableStateOf("讀取中…") }
@@ -30,6 +32,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
                 cloud=vm.driveDb { db ->
                     val cfg=db.cloud()
                     when {
+                        cfg.enabled && cfg.failed -> "備份異常 · "+cfg.status
                         cfg.enabled -> "每 ${cfg.days} 天 · 保留 ${cfg.keep} 份"
                         cfg.account.isEmpty() -> "尚未連結"
                         else -> "已連結 · 自動備份關閉"
@@ -52,6 +55,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("帳本與預算","資產校正","目前資產 "+b.assets.money(),"asset","資產校正"),
         SettingLink("帳本與預算","定期與預定收支","${f.plans.count { !it.cancelled }} 個項目","sub","定期與預定收支"),
         SettingLink("分類與指令","收支分類","新增、改名或合併分類","cat","收支分類"),
+        SettingLink("分類與指令","常用分類與備註","排序、顏色、釘選與隱藏","pin","常用分類與備註"),
         SettingLink("分類與指令","分類規則","${b.rules.size} 條規則","rule","分類規則"),
         SettingLink("分類與指令","指令別名","${b.aliases.size} 個別名","alias","指令別名"),
         SettingLink("分類與指令","指令歷史","查詢或清除歷史","history","管理歷史"),
@@ -62,12 +66,14 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("備份與資料","手動備份","加密檔案或明文 JSON","backup","本地備份"),
         SettingLink("備份與資料","還原備份","預覽、合併或覆蓋","restore","還原備份"),
         SettingLink("備份與資料","報表匯出","CSV / XLSX / TXT","export","匯出報表"),
+        SettingLink("其他","查看最新版本","目前 v"+BuildConfig.VERSION_NAME+" · 開啟 GitHub Releases","version","GitHub"),
         SettingLink("其他","重設外觀與偏好","保留帳目及分類","reset","重設偏好")
     )
     Row(verticalAlignment=Alignment.CenterVertically) {
         Label("❯ 設定總覽",mint,19,Modifier.weight(1f))
         TextButton(onClick=::leave,enabled=!vm.busy){ Text("Back") }
     }
+    if(vm.error.isNotBlank() && vm.panel.isBlank()) Label(vm.error,coral,13)
     Field("搜尋設定或指令",search) { search=it }
     LaunchedEffect(search) { scroll.scrollTo(0) }
     val filtered=links.filter { listOf(it.title,it.section,it.value,it.key,it.target).any { part -> part.contains(search.trim(),true) } }
@@ -79,6 +85,10 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
                 Row(Modifier.fillMaxWidth().clickable(enabled=!vm.busy) {
                     vm.error=""
                     when(link.target) {
+                        "GitHub" -> runCatching {
+                            host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                                "https://github.com/teri16/cash.sh/releases/latest".toUri()))
+                        }.onFailure { vm.error="無法開啟瀏覽器" }
                         "重設偏好" -> vm.submit("config reset")
                         "匯出報表" -> { vm.reportFormat="csv"; vm.panel="匯出報表" }
                         else -> vm.panel=link.target

@@ -94,6 +94,7 @@ fun Panels(vm:CashModel) {
                         }
                         lines.chunked(40).forEach { Label(it.joinToString("\n"),size=13) }
                     }
+                    "常用分類與備註" -> FavoritePanel(vm,requireNotNull(vm.book))
                     "統計分析" -> StatPanel(vm,requireNotNull(vm.book))
                     "管理歷史","單筆支出提醒","預算警告","帳務換日時間","資產校正","收支分類","分類規則","指令別名" -> SettingForm(vm,requireNotNull(vm.book))
                     "Android 設定" -> AndroidPanel(vm) { if(android.os.Build.VERSION.SDK_INT>=33) permission.launch(android.Manifest.permission.POST_NOTIFICATIONS) }

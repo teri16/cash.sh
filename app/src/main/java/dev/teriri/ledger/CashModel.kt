@@ -66,7 +66,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
         "✓ 已退款 "+credit.amount.money()
     }
     fun limit(amount:Long)=run {
-        db.journal().save(requireNotNull(db.load()).settings.copy(limit=amount))
+        db.journal().save(requireNotNull(db.journal().settings()).copy(limit=amount))
         "✓ 已更新支出門檻"
     }
     fun refresh() { if(ready && !busy && panel.isBlank()) run { null } }
@@ -129,11 +129,19 @@ class CashModel(app: Application): AndroidViewModel(app) {
                 var alerts = ""
                 val (notice, next, saved) = withContext(Dispatchers.IO) {
                     val result = action()
-                    alerts=db.processDue(getApplication())
-                    val session = if(first) db.journal().read("session")?.let { Json.decodeFromString<Session>(it) } else null
-                    val keys = db.journal().read("toolbar")?.let { Json.decodeFromString<List<String>>(it) } ?: defaultKeys
+                    var latest:Book?=null
+                    alerts=try { db.processDue(getApplication()) { latest=it } }
+                    catch(e:Exception) {
+                        if(result==null && first) throw e
+                        latest=db.load()
+                        "! 排程檢查失敗，請重新開啟帳本核對待付款"
+                    }
+                    val session = if(first) runCatching {
+                        db.journal().read("session")?.let { Json.decodeFromString<Session>(it) }
+                    }.getOrNull() else null
                     cloudWarning=runCatching { db.cloud().let { it.enabled && it.failed } }.getOrDefault(true)
-                    val next=db.load()
+                    val next=latest
+                    val keys=next?.toolbar.orEmpty().ifEmpty { defaultKeys }
                     val ctx=getApplication<Application>()
                     if(next!=null) runCatching { ctx.drawWidgets(next); ctx.remind(next) }
                     Triple(result, next, session to keys)
@@ -178,8 +186,10 @@ class CashModel(app: Application): AndroidViewModel(app) {
     fun preferences(p:Prefs) = change("✓ 已儲存偏好設定") { it.copy(finance=it.finance.copy(prefs=p)) }
 
     fun setup(settings: Settings,preferences:Prefs=Prefs()) = run {
-        check(db.load() == null)
-        db.replace(Book(settings,finance=Finance(prefs=preferences)))
+        db.runInTransaction {
+            check(db.journal().settings()==null)
+            db.replace(Book(settings,finance=Finance(prefs=preferences)))
+        }
         "✓ 帳本已建立 · 試試 早餐 50 或 help"
     }
 
@@ -199,6 +209,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
     }
 
     fun save(e: Entry, confirmed: Boolean = false) {
+        if(!confirmed && old==null && book?.entries?.any(e::resembles)==true) {
+            val warning=if(!e.income && e.amount>book!!.settings.limit) "\n另已超過單筆支出門檻" else ""
+            ask("可能重複記帳",e.date+"  "+e.line()+"\n兩分鐘內已有相同交易，仍要新增嗎？"+warning) { save(e,true) }
+            return
+        }
         if (!e.income && e.amount > book!!.settings.limit && !confirmed) {
             draft = e
             panel = "超過單筆支出門檻"
@@ -206,8 +221,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
         val previous = old
         run {
-            db.modify(previous, e.asCategoryEntry())
-            val saved=requireNotNull(db.load())
+            val saved=db.modify(previous, e.asCategoryEntry())
             val sum=saved.summary(day)
             val notice="✓ "+e.line()
             when(saved.finance.prefs.feedback) {
@@ -313,7 +327,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                         checkInput(args.first() in listOf("mv","rm") && args.size==4,"請指定替代分類，例如 cat rm - 餐飲 美食")
                         val from=args[2]
                         val to=args[3]
-                        val count=current.entries.count { it.income==income && it.category==from }
+                        val count=current.entries.count { (it.income && it.refundOf==null)==income && it.category==from }
                         ask("移動分類","$from → $to · $count 筆交易，含關聯排程及復原紀錄。此操作無法 undo。") {
                             run { db.moveCategory(income,from,to); "✓ 已移動分類" }
                         }
@@ -419,7 +433,12 @@ class CashModel(app: Application): AndroidViewModel(app) {
         val bytes = Backup.manual(db.runInTransaction<Book> { requireNotNull(db.load()) }, password)
         require(bytes.size <= 32*1024*1024)
         requireNotNull(resolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
-        if(password==null) "✓ 已匯出未加密備份" else "✓ 已匯出加密備份"
+        val verified=runCatching { resolver.openInputStream(uri)?.use { it.matchesBackup(bytes) } }.getOrNull()
+        when(verified) {
+            true -> if(password==null) "✓ 已驗證未加密備份" else "✓ 已驗證加密備份"
+            false -> "! 寫入內容不完整，請改用其他位置重新備份"
+            null -> "! 已寫入但無法讀回驗證，請透過還原預覽確認"
+        }
     }
 
     fun preview(uri: Uri, password: String?) {
@@ -475,18 +494,20 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
     }
 
-    fun importBook(preferBackup:Boolean?=null,safety:String?=null) {
+    fun importBook(preferBackup:Boolean?=null,safety:String?=null,restoreDeleted:Boolean=false) {
         val snapshot = requireNotNull(restore)
+        val reviewed=book
         run {
             val count=db.runInTransaction<Int> {
                 val original=db.load()
-                val next=if(preferBackup==null) snapshot else requireNotNull(original).merge(snapshot,preferBackup)
+                checkInput(original==reviewed,"帳本已變動，請重新預覽")
+                val next=if(preferBackup==null) snapshot else requireNotNull(original).merge(snapshot,preferBackup,restoreDeleted)
                 if(safety!=null && original!=null) getApplication<Application>().beforeRestore(original,safety)
                 db.replace(next)
                 next.entries.size
             }
-            getApplication<Application>().scheduleDrive(DriveSettings())
-            "✓ 已還原（請重新設定自動備份） " + count + " 筆交易"
+            val stopped=runCatching { getApplication<Application>().scheduleDrive(DriveSettings()) }.isSuccess
+            "✓ 已還原（請重新設定自動備份） " + count + " 筆交易"+if(stopped) "" else "\n! 請核對雲端排程狀態"
         }
     }
 }

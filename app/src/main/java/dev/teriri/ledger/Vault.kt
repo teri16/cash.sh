@@ -12,20 +12,37 @@ import androidx.compose.runtime.*
 import androidx.compose.material3.*
 import kotlinx.coroutines.*
 
-fun Book.merge(other:Book,preferBackup:Boolean):Book {
+fun Book.merge(other:Book,preferBackup:Boolean,restoreDeleted:Boolean=false):Book {
     require(settings.ledgerId==other.settings.ledgerId) { "僅能合併相同帳本" }
     fun <T> combine(local:List<T>,remote:List<T>,id:(T)->String)=
         (if(preferBackup) remote+local else local+remote).distinctBy(id)
-    val records=combine(entries,other.entries){it.id}
+    val incoming=if(restoreDeleted) other.entries else other.entries.filterNot {
+        it.id in finance.deleted || it.refundOf in finance.deleted
+    }
+    val records=combine(entries,incoming){it.id}
+    val deleted=(finance.deleted+other.finance.deleted)-records.mapTo(hashSetOf()) { it.id }
     val keys=records.mapNotNull { it.scheduleKey }
     require(keys.size==keys.distinct().size) { "同一期有不同交易，請先比對明細" }
     val a=finance
     val b=other.finance
     val done=a.handled+b.handled+keys
+    val plans=combine(a.plans,b.plans){it.id}
+    val pending=if(preferBackup) a.waiting+b.waiting else b.waiting+a.waiting
+    val selected=plans.associateBy { it.id }
+    val local=a.plans.associateBy { it.id }
+    val remote=other.finance.plans.associateBy { it.id }
+    for(key in pending.keys-done) {
+        val id=key.substringBefore('@')
+        val plan=selected[id]
+        require(plan!=null && !plan.cancelled &&
+            (key !in a.waiting || local[id]==plan) && (key !in b.waiting || remote[id]==plan)) {
+            "待處理款項與排程內容不一致，請先核對兩份帳本"
+        }
+    }
     return copy(entries=records,aliases=other.aliases+aliases,rules=other.rules+rules,
-        finance=a.copy(plans=combine(a.plans,b.plans){it.id},
+        finance=a.copy(deleted=deleted,plans=plans,
             corrections=combine(a.corrections,b.corrections){it.id},
-            noSpend=a.noSpend+b.noSpend,handled=done,waiting=(b.waiting+a.waiting)-done)).also { it.validate() }
+            noSpend=a.noSpend+b.noSpend,handled=done,waiting=pending-done)).also { it.validate() }
 }
 
 fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty()
@@ -34,12 +51,17 @@ fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty(
 @Synchronized
 fun LedgerDb.snapshot(ctx:Context,force:Boolean=false) {
     val dao=journal()
-    val password=dao.read("vaultPassword") ?: return
+    val config=runInTransaction<List<String?>> { listOf(dao.read("vaultPassword"),dao.read("vaultDays"),dao.read("vaultKeep"),dao.settings()?.ledgerId) }
+    val password=config[0] ?: return
     val now=System.currentTimeMillis()
-    val days=dao.read("vaultDays")?.toInt() ?: 7
-    val keep=dao.read("vaultKeep")?.toInt() ?: 5
+    val days=config[1]?.toInt() ?: 7
+    val keep=config[2]?.toInt() ?: 5
+    require(days in 1..365 && keep in 1..50 && password.length>=8)
     if(!force && now-(ctx.versions().firstOrNull()?.lastModified() ?: 0)<days*86400000L) return
-    val book=runInTransaction<Book> { requireNotNull(load()) }
+    val book=runInTransaction<Book> {
+        check(dao.read("vaultPassword")==password && dao.settings()?.ledgerId==config[3])
+        requireNotNull(load())
+    }
     val data=Backup.export(book,password)
     require(data.size<=32*1024*1024)
     val file=AtomicFile(ctx.noBackupFilesDir.resolve("versions/$now.ledger"))
@@ -48,7 +70,13 @@ fun LedgerDb.snapshot(ctx:Context,force:Boolean=false) {
         stream.write(data)
         file.finishWrite(stream)
     } catch(e:Exception) { file.failWrite(stream); throw e }
-    check(Backup.read(file.readFully(),password)==book)
+    try {
+        check(Backup.read(file.readFully(),password)==book)
+    } catch(e:Exception) {
+        file.delete()
+        throw e
+    }
+    if(dao.read("vaultPassword")!=password || dao.settings()?.ledgerId!=book.settings.ledgerId) return
     mirror(ctx,data,now,keep)
     ctx.versions().drop(keep).forEach { it.delete() }
 }
@@ -82,7 +110,7 @@ fun VaultPanel(vm:CashModel) {
         TextButton(onClick={external=null;ctx.privacy.edit { remove("tree").remove("mirrorStatus") }}) { Text("停止外部備份") }
     }
     Label(if(enabled) "自動備份已啟用" else "自動備份尚未啟用",mint)
-    Label("加密版本儲存在 App 內，解除安裝將一併移除。請另用 backup 存到外部或 Drive。",muted,13)
+    Label("加密版本儲存在 App 內，解除安裝將一併移除。請從設定另存至外部資料夾或 Google Drive。",muted,13)
     Field("備份間隔（天）",days) { days=it }
     Field("保留份數",keep) { keep=it }
     Field("備份密碼（至少 8 字元）",password,secret=true){password=it}
@@ -108,13 +136,32 @@ fun MergePanel(vm:CashModel,remote:Book,safety:String?,valid:Boolean) {
     if(local.settings.ledgerId!=remote.settings.ledgerId) return
     val index=remember(local){local.entries.associateBy { it.id }}
     val conflicts=remember(remote,local){remote.entries.filter { index.containsKey(it.id) && index[it.id]!=it }}
-    Label("合併會保留手機設定、補回缺少的紀錄（含已刪除項目），並清除復原紀錄。")
-    Label("新增 ${remote.entries.count { it.id !in index }} 筆 · 衝突 ${conflicts.size} 筆",mint)
+    val missing=remember(remote,local) { remote.entries.filter { it.id !in index } }
+    val removed=remember(remote,local) { missing.filter { it.id in local.finance.deleted || it.refundOf in local.finance.deleted } }
+    var include by remember(remote,local) { mutableStateOf(false) }
+    var reviewed by remember(remote,local) { mutableStateOf(false) }
+    val additions=if(include) missing.size else missing.size-removed.size
+    Label("合併會保留手機設定並清除復原紀錄。舊版沒有刪除紀錄，請核對備份獨有交易。")
+    if(removed.isNotEmpty()) {
+        Label("手機已刪除或相關退款共 ${removed.size} 筆",amber)
+        TextButton(onClick={ include=!include; reviewed=false }) { Text(if(include) "已選擇還原已刪除交易 · 改為排除" else "預設排除 · 改為還原已刪除交易") }
+    }
+    Label("新增 $additions 筆 · 衝突 ${conflicts.size} 筆",mint)
+    if(additions>0) {
+        val preview=remember(include,missing) { if(include) missing else missing-removed.toSet() }
+        var page by remember(preview) { mutableIntStateOf(0) }
+        preview.drop(page*10).take(10).forEach { Label(it.date+" "+it.line(),muted,13) }
+        if(preview.size>10) {
+            Label("第 ${page+1} / ${(preview.size+9)/10} 頁")
+            Chips(listOf("Prev","Next")) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,preview.lastIndex/10) }
+        }
+        TextButton(onClick={ reviewed=!reviewed }) { Text(if(reviewed) "✓ 已確認新增 $additions 筆" else "確認新增 $additions 筆交易") }
+    }
     conflicts.take(20).forEach {
         Label("手機 "+index.getValue(it.id).line()+" / 備份 "+it.line(),muted,13)
     }
     for(remoteFirst in listOf(false,true)) {
-        TextButton(enabled=!vm.busy && valid,onClick={vm.importBook(remoteFirst,safety)}) {
+        TextButton(enabled=!vm.busy && valid && (additions==0 || reviewed),onClick={vm.importBook(remoteFirst,safety,include)}) {
             Text("合併 · 交易、定期及校正衝突採用"+if(remoteFirst) "備份" else "手機")
         }
     }
@@ -124,28 +171,20 @@ private fun mirror(ctx:Context,data:ByteArray,now:Long,keep:Int) {
     val prefs=ctx.privacy
     val tree=prefs.getString("tree",null)?.toUri() ?: return
     val resolver=ctx.contentResolver
-    val parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
     val result=runCatching {
+        val parent=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
         val uri=requireNotNull(DocumentsContract.createDocument(resolver,parent,"application/octet-stream","cash-$now.ledger"))
         requireNotNull(resolver.openOutputStream(uri,"wt")).use { it.write(data) }
-        requireNotNull(resolver.openInputStream(uri)).use { input ->
-            val buffer=ByteArray(8192)
-            var offset=0
-            while(true) {
-                val count=input.read(buffer)
-                if(count<0) break
-                check(offset+count<=data.size)
-                for(i in 0 until count) check(buffer[i]==data[offset+i])
-                offset+=count
-            }
-            check(offset==data.size)
-        }
+        requireNotNull(resolver.openInputStream(uri)).use { check(it.matchesBackup(data)) }
         val key="files:$tree"
         val files=listOf(uri.toString())+prefs.getString(key,"").orEmpty().lines().filter { it.isNotBlank() }
-        files.drop(keep).forEach { runCatching { DocumentsContract.deleteDocument(resolver,it.toUri()) } }
-        prefs.edit { putString(key,files.take(keep).joinToString("\n")) }
+        val stale=files.distinct().drop(keep).filterNot { old ->
+            runCatching { DocumentsContract.deleteDocument(resolver,old.toUri()) }.getOrDefault(false)
+        }
+        prefs.edit { putString(key,(files.distinct().take(keep)+stale).joinToString("\n")) }
+        stale.isEmpty()
     }
-    prefs.edit { putString("mirrorStatus",if(result.isSuccess) "外部備份已驗證" else "外部備份失敗，請重新選擇資料夾") }
+    prefs.edit { putString("mirrorStatus",when(result.getOrNull()) { true -> "外部備份已驗證"; false -> "外部備份已驗證，部分舊版本未清理"; null -> "外部備份失敗，請重新選擇資料夾" }) }
 }
 
 fun Context.beforeRestore(book:Book,password:String) {
@@ -159,4 +198,16 @@ fun Context.beforeRestore(book:Book,password:String) {
         file.finishWrite(stream)
     } catch(e:Exception) { file.failWrite(stream); throw e }
     check(Backup.read(file.readFully(),password)==book)
+}
+
+internal fun java.io.InputStream.matchesBackup(expected:ByteArray):Boolean {
+    val buffer=ByteArray(16384)
+    var offset=0
+    while(true) {
+        val count=read(buffer)
+        if(count<0) return offset==expected.size
+        if(count==0 || count>expected.size-offset) return false
+        for(i in 0 until count) if(buffer[i]!=expected[offset+i]) return false
+        offset+=count
+    }
 }

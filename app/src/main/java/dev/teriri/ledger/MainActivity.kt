@@ -21,6 +21,7 @@ import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -135,18 +136,24 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val summary = remember(book,vm.day) { book.summary(vm.day) }
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = remember(book,vm.day,vm.filter) { vm.rows }
+    val priorRows=remember(book,vm.previousIds) {
+        val ids=vm.previousIds.filter(String::isNotBlank).toSet()
+        if(ids.isEmpty()) emptyMap() else book.entries.filter { it.id in ids }.associateBy { it.id }
+    }
     val scroll = rememberLazyListState()
     LaunchedEffect(vm.previousLines,vm.messages,vm.visible,vm.filter,rows.size) {
         if (vm.messages.isEmpty()) scroll.scrollToItem(vm.previousLines.size)
         else scroll.scrollToItem(vm.previousLines.size+(if(vm.visible) rows.size+2 else 0)+vm.messages.lastIndex)
     }
     Row(Modifier.fillMaxWidth().clickable { vm.submit("ls") },verticalAlignment=Alignment.CenterVertically) {
-        Text("今日支出",Modifier.weight(1f),style=mono,fontSize=23.sp,fontWeight=FontWeight.Bold)
-        Text((if(summary.today<0) "+$" else "−$") + kotlin.math.abs(summary.today).money(),style=mono,color=coral,
-            fontSize=if (summary.today>9999999) 19.sp else prefs.large.sp,fontWeight=FontWeight.Bold)
+        BasicText("今日支出",Modifier.weight(36f),style=mono.copy(fontWeight=FontWeight.Bold),
+            maxLines=1,autoSize=TextAutoSize.StepBased(9.sp,23.sp))
+        BasicText((if(summary.today<0) "+$" else "−$")+kotlin.math.abs(summary.today).money(),Modifier.weight(64f),
+            style=mono.copy(color=if(summary.today<0) mint else coral,fontWeight=FontWeight.Bold,textAlign=TextAlign.End),
+            maxLines=1,autoSize=TextAutoSize.StepBased(7.sp,prefs.large.sp))
     }
     if(vm.day.toString() in book.finance.noSpend) Label("✓ 今日無消費",mint,13)
-    if(summary.scheduled!=0L) PairLine("今日定期扣款",(-summary.scheduled).money(),coral)
+    if(summary.scheduled!=0L) PairLine("今日定期扣款",summary.scheduled.expenseText(),if(summary.scheduled<0) mint else coral)
     Rule()
     val density=androidx.compose.ui.platform.LocalDensity.current
     val height=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
@@ -155,7 +162,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         val budget=book.budget(vm.day)
         val balance=budget?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
         Label("資產 "+summary.assets.money()+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
-        Label("本月收支餘 "+summary.income.money()+"/"+summary.expense.money()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
+        Label("本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
     } else {
         PairLine("❯ overview",vm.day.format(DateTimeFormatter.ofPattern("yyyy年MM月"))+" · TWD",muted)
         PairLine("總資產",summary.assets.money())
@@ -164,7 +171,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             Text(buildAnnotatedString {
                 withStyle(SpanStyle(color=mint)) { append("+" + summary.income.money()) }
                 append("/")
-                withStyle(SpanStyle(color=coral)) { append("−" + summary.expense.money()) }
+                withStyle(SpanStyle(color=if(summary.expense<0) mint else coral)) { append(summary.expense.expenseText()) }
                 append("/" + (summary.income - summary.expense).money())
             },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
         }
@@ -207,7 +214,10 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         itemsIndexed(vm.previousLines) { index,line ->
             val id=vm.previousIds.getOrNull(index).orEmpty()
             val cmd=line.startsWith("❯ ")
-            Label(line, if(cmd) blue else muted,14,Modifier.fillMaxWidth().combinedClickable(
+            val prior=priorRows[id]
+            if(prior!=null && line==prior.date+"  "+prior.line()) {
+                TransactionLine(null,prior,true,Modifier.combinedClickable(enabled=!vm.busy,onClick={},onLongClick={ vm.edit(prior) }))
+            } else Label(line, if(cmd) blue else muted,14,Modifier.fillMaxWidth().combinedClickable(
                 enabled=(cmd || id.isNotBlank()) && !vm.busy,
                 onClick={ if(cmd) vm.replay(line.drop(2)) },
                 onLongClick=if(id.isBlank()) null else ({
@@ -222,14 +232,8 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                 if (rows.isEmpty()) Label("尚無交易 · 輸入 50 @餐飲 開始記帳",muted,14)
             }
             itemsIndexed(rows,key={ _,e -> e.id }) { i,e ->
-                Row(Modifier.fillMaxWidth().clickable(enabled = !vm.busy) { vm.edit(e) }
-                    .padding(vertical=5.dp), verticalAlignment=Alignment.CenterVertically) {
-                    Label((i+1).toString().padStart(2,'0')+" ",muted,13)
-                    Label(if(vm.filter!="ls" && vm.filter!="ls today") e.date.substring(2).replace("-","/") else e.time.substring(11,16), ink,13)
-                    Text("  "+(if(e.refundOf!=null) "退款 " else "")+e.category,Modifier.weight(1f),style=mono,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(e.memo,Modifier.widthIn(max=110.dp),color=muted,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Label((if(e.income) "  +" else "  −")+e.amount.money(),if(e.income) mint else coral,14)
-                }
+                TransactionLine(i+1,e,vm.filter!="ls" && vm.filter!="ls today",
+                    Modifier.clickable(enabled=!vm.busy) { vm.edit(e) })
             }
             item { PairLine("共 ${rows.size} 筆","合計 "+rows.sumOf { it.delta }.money(),muted) }
         }
@@ -256,4 +260,36 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             })
         TextButton(enabled=!vm.busy,onClick={ vm.submit() }) { Label("Enter",mint) }
     }
+}
+
+@Composable
+internal fun TransactionLine(index:Int?,e:Entry,showDate:Boolean,modifier:Modifier=Modifier) {
+    val style=mono
+    val small=(LocalPrefs.current.font-2).sp
+    val amount=(if(e.income) "+" else "−")+e.amount.money()
+    val amountStyle=style.copy(color=if(e.income) mint else coral,textAlign=TextAlign.End,
+        fontFeatureSettings="tnum")
+    // Every column is a share of the whole row, independent of its text.
+    BoxWithConstraints(modifier.fillMaxWidth().padding(vertical=if(index==null) 1.dp else 5.dp)) {
+        val minimumWidth=with(androidx.compose.ui.platform.LocalDensity.current) { (amount.length*6).sp.toDp() }
+        val wrap=amount.length>11 || minimumWidth>maxWidth*0.27f
+        Column {
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            BasicText(index?.toString()?.padStart(2,'0').orEmpty(),Modifier.weight(8f).padding(end=3.dp),
+                style=style.copy(color=muted),maxLines=1,autoSize=TextAutoSize.StepBased(6.sp,small))
+            BasicText(if(showDate) e.date.substring(2).replace("-","/") else e.time.substring(11,16),
+                Modifier.weight(24f).padding(end=5.dp),style=style,maxLines=1,
+                autoSize=TextAutoSize.StepBased(7.sp,small))
+            Text((if(e.refundOf!=null) "退款 " else "")+e.category,
+                Modifier.weight(19f).padding(end=5.dp),style=style,color=categoryColor(LocalPrefs.current.categoryTint[(if(e.income && e.refundOf==null) "+" else "-")+e.category]),maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(e.memo,Modifier.weight(22f).padding(end=4.dp),style=style,color=muted,
+                fontSize=small,maxLines=1,overflow=TextOverflow.Ellipsis)
+            if(!wrap) BasicText(amount,Modifier.weight(27f),style=amountStyle,
+                maxLines=1,autoSize=TextAutoSize.StepBased(7.sp,(LocalPrefs.current.font-1).sp))
+            else Spacer(Modifier.weight(27f))
+        }
+        if(wrap) BasicText(amount,Modifier.fillMaxWidth(),style=amountStyle,
+            maxLines=1,autoSize=TextAutoSize.StepBased(7.sp,(LocalPrefs.current.font-1).sp))
+    }
+}
 }

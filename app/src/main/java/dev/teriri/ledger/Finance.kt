@@ -66,13 +66,15 @@ data class Finance(
     val reminded:Set<String> = emptySet(),
     val lastReport:String="",
     val noSpend:Set<String> = emptySet(),
-    val prefs:Prefs=Prefs()
+    val prefs:Prefs=Prefs(),
+    val deleted:Set<String> = emptySet()
 ) {
     fun today(now:LocalDateTime=LocalDateTime.now()):LocalDate =
         now.toLocalDate().minusDays(if(now.toLocalTime()<LocalTime.parse(cutoff)) 1 else 0)
 
     fun validate() {
         prefs.validate()
+        deleted.forEach { UUID.fromString(it) }
         LocalTime.parse(cutoff)
         plans.forEach { it.validate() }
         checkInput(plans.distinctBy { it.id }.size==plans.size && plans.size<=1000,"排程重複或過多")
@@ -125,6 +127,7 @@ fun Book.outstanding(today:LocalDate):List<Due> {
 
 fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
     draft.validate()
+    val handled=finance.handled.toMutableSet()
     val plans=if(old==null) finance.plans+draft else {
         checkInput(old in finance.plans && !old.cancelled,"排程已變更，請重新開啟")
         checkInput(finance.waiting.keys.none { it.startsWith(old.id+"@") },"請先入帳或跳過待處理款項")
@@ -143,22 +146,39 @@ fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
             else -> day
         }
         // A frequency change must not bill a second time in an already settled target period.
+        // Carry an advance skip to the new billing date within the same calendar period.
+        if(old.unit==draft.unit && draft.unit in listOf("week","month","year")) {
+            val active=draft.copy(paused=false,resumeOn=null)
+            done.filter { it>day }.forEach { skipped ->
+                val first=when(draft.unit) {
+                    "year" -> skipped.withDayOfYear(1)
+                    "month" -> skipped.withDayOfMonth(1)
+                    else -> skipped.minusDays(((skipped.dayOfWeek.value-finance.prefs.week+7)%7).toLong())
+                }
+                val until=when(draft.unit) {
+                    "year" -> first.plusYears(1)
+                    "month" -> first.plusMonths(1)
+                    else -> first.plusWeeks(1)
+                }
+                active.dates(first,until.minusDays(1)).forEach { handled.add(old.id+"@"+it) }
+            }
+        }
         val effective=if(done.any { it>=floor && it<next }) next else day
         checkInput(draft.unit!="once" || LocalDate.parse(draft.start)>=effective,"單次日期已處理，請改選其他日期")
         finance.plans.map { if(it!=old) it else draft.copy(id=old.id,paused=old.paused,resumeOn=effective.toString()) }
     }
-    return copy(finance=finance.copy(plans=plans))
+    return copy(finance=finance.copy(plans=plans,handled=handled))
 }
 
 data class Posting(val book:Book,val added:List<Entry>,val pending:List<Due>)
 
 fun Book.settle(day:LocalDate):Posting {
+    if(finance.plans.isEmpty()) return Posting(this,emptyList(),emptyList())
     var balance=assets
     val posted=mutableListOf<Entry>()
     val pending=mutableListOf<Due>()
     val waiting=finance.waiting.toMutableMap()
     val handled=finance.handled.toMutableSet()
-    if(finance.plans.isEmpty()) return Posting(this,emptyList(),emptyList())
     val start=finance.plans.minOfOrNull { LocalDate.parse(it.start) } ?: day
     for(due in due(start,day)) {
         val rule=due.rule
@@ -179,7 +199,8 @@ fun Book.settle(day:LocalDate):Posting {
             handled.add(due.key)
         }
     }
-    val next=copy(entries=entries+posted,finance=finance.copy(waiting=waiting,handled=handled,noSpend=finance.noSpend-posted.filter { !it.income && !it.recurring }.map { it.date }))
+    if(posted.isEmpty() && pending.isEmpty()) return Posting(this,emptyList(),emptyList())
+    val next=copy(entries=if(posted.isEmpty()) entries else entries+posted,finance=finance.copy(waiting=waiting,handled=handled,noSpend=finance.noSpend-posted.filter { !it.income && !it.recurring }.map { it.date }))
     return Posting(next,posted,pending)
 }
 

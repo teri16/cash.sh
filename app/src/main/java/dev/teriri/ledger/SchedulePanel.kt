@@ -46,11 +46,36 @@ fun SchedulePanel(vm:CashModel,b:Book) {
         PlanForm(vm,b,selected) { editing=false; vm.error="" }
         return
     }
+    val totals=remember(b,vm.day) {
+        val month=vm.day.toString().take(7)
+        val paid=b.entries.filter { it.recurring && it.date.startsWith(month) }.sumOf { it.netExpense }
+        val pending=b.due(vm.day.withDayOfMonth(1),vm.day.withDayOfMonth(vm.day.lengthOfMonth()))
+            .filter { !it.rule.income && it.rule.unit!="once" }
+        val fixed=pending.sumOf { it.rule.amount ?: 0L }
+        val unknown=pending.count { it.rule.amount==null }
+        "本月已扣 "+paid.money()+" · 待扣 "+fixed.money()+
+            (if(unknown>0) " · 浮動 $unknown 筆" else "")+
+            (if(b.reserved(vm.day)>fixed) "\n前期未結清 "+(b.reserved(vm.day)-fixed).money() else "")
+    }
+    Label(totals,mint,14)
     Button(onClick={ selected=null; editing=true }) { Text("Add") }
     Label("新增定期扣款 · 預設每月自動入帳",muted,13)
     if(b.finance.plans.none { !it.cancelled }) Label("尚未設定排程")
-    b.finance.plans.forEachIndexed { i,p ->
-        if(p.cancelled) return@forEachIndexed
+    var filter by remember { mutableStateOf("全部") }
+    val filters=listOf("全部","待處理","執行中","暫停","已結束")
+    Chips(filters.map { if(it==filter) "● $it" else it }) { filter=it.removePrefix("● ") }
+    val plans=b.finance.plans.withIndex().filter { (_,p) ->
+        val d=open[p.id]?.firstOrNull()
+        !p.cancelled && when(filter) {
+            "待處理" -> d!=null && d.date<=vm.day
+            "暫停" -> p.paused
+            "已結束" -> !p.paused && d==null
+            "執行中" -> !p.paused && d!=null
+            else -> true
+        }
+    }.sortedBy { open[it.value.id]?.firstOrNull()?.date ?: LocalDate.MAX }
+    if(plans.isEmpty() && filter!="全部") Label("沒有符合的排程",muted)
+    plans.forEach { (i,p) ->
         val d=open[p.id]?.firstOrNull()
         val pending=d!=null && d.date<=vm.day
         val status=when {
@@ -76,7 +101,7 @@ fun SchedulePanel(vm:CashModel,b:Book) {
         Chips(actions) { action ->
             if(action=="Edit") { selected=p; editing=true; vm.error="" }
             else vm.submit("sub "+(if(action=="Remove") "rm" else action.lowercase())+" "+(i+1)+
-                (if(action=="Pay") " "+actual.replace(" ","") else ""))
+                (if(action=="Pay") " "+actual.trim() else ""))
         }
     }
 }
@@ -89,6 +114,10 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
     var category by remember { mutableStateOf(p?.category.orEmpty()) }
     var memo by remember { mutableStateOf(p?.memo.orEmpty()) }
     var unit by remember { mutableStateOf(p?.unit ?: "month") }
+    var advanced by remember { mutableStateOf(false) }
+    var interval by remember { mutableStateOf((p?.step ?: 1).toString()) }
+    var lead by remember { mutableStateOf((p?.lead ?: 1).toString()) }
+    var end by remember { mutableStateOf(p?.end?.let { LocalDate.parse(it) }) }
     var auto by remember { mutableStateOf(p?.automatic ?: true) }
     var income by remember { mutableStateOf(p?.income ?: false) }
     Label(if(p==null) "新增排程" else "編輯排程 · 保留歷史交易",mint)
@@ -101,13 +130,25 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
     Field("備註（選填）",memo) { memo=it }
     Chips(remember(b,income,category) { b.frequentNotes(income,category) }) { memo=it }
     Label((if(income) "收入" else "支出")+" · "+cycles[unit]+
-        (if(p!=null && unit==p.unit && p.step>1) " × "+p.step else "")+
+        (if(unit!="once" && interval!="1") " × "+interval else "")+
         (if(auto && price.trim()!="?") " · 自動入帳" else " · 手動確認"),blue)
     Chips(cycles.values.toList()) { v -> unit=cycles.entries.first { it.value==v }.key }
     Chips(listOf(if(auto) "Manual" else "Auto",if(income) "Expense" else "Income")) {
         when(it) { "Auto" -> auto=true; "Manual" -> auto=false; else -> { income=!income; category="" } }
     }
-    if(p?.end!=null) Label("結束日 "+p.end,muted,13)
+    TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "收合進階設定" else "進階設定 · 週期、結束日與提醒") }
+    if(advanced) {
+        if(unit!="once") {
+            Field("間隔（1–365 個週期）",interval,true) { interval=it.take(3) }
+            TextButton(onClick={
+                val current=end ?: maxOf(vm.day,date)
+                DatePickerDialog(host,{ _,y,m,d -> end=LocalDate.of(y,m+1,d) },
+                    current.year,current.monthValue-1,current.dayOfMonth).show()
+            }) { Text("結束日  "+(end?.toString() ?: "不限")) }
+            if(end!=null) TextButton(onClick={ end=null }) { Text("清除結束日") }
+        }
+        Field("提前提醒天數（0–365）",lead,true) { lead=it.take(3) }
+    }
     if(date==vm.day && auto && price.trim()!="?") Label("今天到期的款項確認後會嘗試立即入帳",amber,13)
     Row {
         Button(onClick={
@@ -117,9 +158,13 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
                 checkInput(date>=vm.day || p?.start==date.toString(),"請選擇今天或之後的日期")
                 val amount=if(price.trim()=="?") null else Calculator(price.trim()).amount()
                 val base=p ?: Schedule(cat,amount,income,cat,date.toString(),unit)
+                val step=if(unit=="once") 1 else interval.toIntOrNull() ?: 0
+                val advance=lead.toIntOrNull() ?: -1
+                checkInput(step in 1..365 && advance in 0..365,"請檢查進階設定的週期與提醒天數")
+                checkInput(unit=="once" || end==null || end!!>=maxOf(date,vm.day),"結束日須在開始日及今天以後，或選同一天")
                 vm.error=""
                 vm.plan(base.copy(item=cat,category=cat,note=memo.trim(),amount=amount,income=income,
-                    start=date.toString(),unit=unit,automatic=auto,step=if(unit==base.unit) base.step else 1,
+                    start=date.toString(),unit=unit,automatic=auto,step=step,lead=advance,end=if(unit=="once") null else end?.toString(),
                     anchor=if(base.start==date.toString() && unit==base.unit) base.anchor else 0),p)
             }.onFailure { vm.error=it.message ?: "請確認排程資料" }
         },enabled=!vm.busy) { Text("Save") }
@@ -131,15 +176,34 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
 fun StatPanel(vm:CashModel,b:Book) {
     val modes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend")
     var view by remember { mutableStateOf("分類") }
-    val cmd="stat "+modes.getValue(view)
+    val host=LocalHost.current
+    var from by remember(vm.day) { mutableStateOf<LocalDate?>(null) }
+    var through by remember(vm.day) { mutableStateOf(vm.day) }
+    val start=from ?: if(view=="趨勢") vm.day.withDayOfMonth(1).minusMonths(5) else vm.day.withDayOfMonth(1)
+    fun choose(first:Boolean) {
+        val date=if(first) start else through
+        DatePickerDialog(host,{ _,y,m,d ->
+            val selected=LocalDate.of(y,m+1,d)
+            if(selected>vm.day || (first && selected>through) || (!first && selected<start) ||
+                java.time.temporal.ChronoUnit.MONTHS.between((if(first) selected else start).withDayOfMonth(1),
+                    (if(first) through else selected).withDayOfMonth(1))>=1200) vm.error="日期須依序排列、不超過今天，最多 100 年"
+            else {
+                from=if(first) selected else start
+                if(!first) through=selected
+                vm.error=""
+            }
+        },date.year,date.monthValue-1,date.dayOfMonth).show()
+    }
+    val cmd="stat "+modes.getValue(view)+(if(from==null) "" else " $start~$through")
     LaunchedEffect(cmd) { vm.reportCommand=cmd }
-    Label(if(view=="趨勢") "近半年 · 趨勢" else "本月 · "+view,mint,17)
+    Label(if(from!=null) "自訂 · "+view else if(view=="趨勢") "近半年 · 趨勢" else "本月 · "+view,mint,17)
     Chips(modes.keys.take(3)) { view=it }
     Chips(modes.keys.drop(3)) { view=it }
     Rule()
+    Chips(listOf("開始日","結束日","重設")) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
     val lines=remember(b,cmd,vm.day) { b.report(cmd,vm.day).lines }
     Label(lines.first(),muted,13)
-    if(view=="同期比較") lines.slice(1..2).forEach { Label("本月"+it) }
+    if(view=="同期比較") lines.slice(1..2).forEach { Label("本期"+it) }
     lines.drop(5).forEach { Label(it) }
-    if(view=="分類" && lines.last().startsWith("──")) Label("本月尚無支出",muted)
+    if(view=="分類" && lines.last().startsWith("──")) Label("此區間尚無支出",muted)
 }

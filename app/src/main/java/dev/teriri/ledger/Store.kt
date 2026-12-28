@@ -35,6 +35,8 @@ val upgrade2To3 = object: androidx.room.migration.Migration(2,3) {
     }
 }
 
+data class PagedEntry(val position:Long,@Embedded val entry:Entry)
+
 @Dao
 interface Journal {
     @Query("SELECT value FROM terminal WHERE name=:key") fun read(key:String): String?
@@ -42,10 +44,11 @@ interface Journal {
     @Upsert fun write(record:TerminalRecord)
     @Query("DELETE FROM terminal") fun clearTerminal()
     @Query("SELECT * FROM ledger_settings LIMIT 1") fun settings(): Settings?
-    @Query("SELECT * FROM transactions ORDER BY time, id") fun rows(): List<Entry>
+    @Query("SELECT rowid AS position, * FROM transactions WHERE rowid > :after ORDER BY rowid LIMIT 1000")
+    fun page(after:Long):List<PagedEntry>
+    @Query("SELECT * FROM transactions WHERE id IN (:ids)") fun matching(ids:List<String>): List<Entry>
     @Upsert fun save(settings: Settings)
-    @Upsert fun put(row: Entry)
-    @Upsert fun putAll(rows:List<Entry>)
+    @Upsert fun upsertRows(rows:List<Entry>)
     @Query("DELETE FROM transactions WHERE id=:id") fun remove(id: String)
     @Query("DELETE FROM transactions") fun clear()
     @Insert fun record(change: Change)
@@ -61,9 +64,59 @@ interface Journal {
 @Database(entities=[Settings::class, Entry::class, Change::class, TerminalRecord::class], version=3)
 abstract class LedgerDb: RoomDatabase() {
     abstract fun journal(): Journal
-    fun load() = journal().run {
+    // All writers update this marker in the same SQL transaction. On rollback the
+    // previous marker is restored, so an uncommitted in-memory list cannot be reused.
+    private data class RowSnapshot(val revision:String,val entries:List<Entry>)
+    private var cached:RowSnapshot?=null
+    private val order=compareBy<Entry> { it.time }.thenBy { it.id }
+
+    private fun orderedRows():List<Entry> {
+        check(inTransaction())
+        val dao=journal()
+        val revision=dao.read("rowsRevision")
+        val snapshot=cached
+        if(snapshot!=null && snapshot.revision==revision) return snapshot.entries
+        val entries=ArrayList<Entry>()
+        var cursor=Long.MIN_VALUE
+        do {
+            val page=dao.page(cursor)
+            page.mapTo(entries) { it.entry }
+            cursor=page.lastOrNull()?.position ?: break
+        } while(page.size==1000)
+        entries.sortWith(order)
+        rememberRows(entries,revision ?: newRevision())
+        return requireNotNull(cached).entries
+    }
+
+    private fun newRevision():String {
+        val id=java.util.UUID.randomUUID().toString()
+        journal().write(TerminalRecord("rowsRevision",id))
+        return id
+    }
+
+    private fun rememberRows(entries:List<Entry>,revision:String) {
+        cached=RowSnapshot(revision,java.util.Collections.unmodifiableList(entries))
+    }
+
+    private fun writeRows(removed:List<Entry>,added:List<Entry>) {
+        check(inTransaction())
+        if(removed.isEmpty() && added.isEmpty()) return
+        val dao=journal()
+        val current=orderedRows()
+        val modified=(removed+added).mapTo(hashSetOf()) { it.id }
+        removed.forEach { dao.remove(it.id) }
+        if(added.isNotEmpty()) dao.upsertRows(added)
+        val rows=current.filterNotTo(ArrayList(current.size+added.size)) { it.id in modified }
+        rows.addAll(added)
+        rows.sortWith(order)
+        rememberRows(rows,newRevision())
+    }
+
+    fun load():Book? = if(inTransaction()) readBook() else runInTransaction<Book?> { readBook() }
+
+    private fun readBook() = journal().run {
         settings()?.let {
-            Book(it, rows(),
+            Book(it, orderedRows(),
                 finance=read("finance")?.let { json -> Json.decodeFromString<Finance>(json) } ?: Finance(),
                 aliases=read("aliases")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),
                 rules=read("rules")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),
@@ -82,45 +135,67 @@ abstract class LedgerDb: RoomDatabase() {
             if(book.toolbar.isNotEmpty()) write(TerminalRecord("toolbar",Json.encodeToString(book.toolbar)))
             write(TerminalRecord("finance",Json.encodeToString(book.finance)))
             save(book.settings)
-            putAll(book.entries)
+            upsertRows(book.entries)
+            rememberRows(book.entries.sortedWith(order),newRevision())
         }
     }
 
-    fun changeFinance(transform:(Book)->Book) = runInTransaction {
+    fun changeFinance(transform:(Book)->Book):Book = runInTransaction<Book> {
         val current=requireNotNull(load())
         val updated=transform(current)
         if(updated!=current) {
             updated.validate()
-            val existing=current.entries.mapTo(hashSetOf()) { it.id }
-            updated.entries.filterNot { it.id in existing }.forEach { journal().put(it) }
+            if(updated.entries!==current.entries) {
+                check(updated.entries.size>=current.entries.size &&
+                    updated.entries.subList(0,current.entries.size)==current.entries)
+                writeRows(emptyList(),updated.entries.drop(current.entries.size))
+            }
             journal().write(TerminalRecord("finance",Json.encodeToString(updated.finance)))
         }
+        if(updated.entries===current.entries) updated else updated.copy(entries=orderedRows())
     }
 
     fun modify(old: Entry?, new: Entry?) = batch(listOfNotNull(old), listOfNotNull(new))
 
-    fun batch(before:List<Entry>, after:List<Entry>) = runInTransaction {
+    fun batch(before:List<Entry>, after:List<Entry>):Book = runInTransaction<Book> {
         val dao = journal()
-        val current=requireNotNull(load())
-        val existing = current.entries.associateBy { it.id }
         val replaced=before.mapTo(hashSetOf()) { it.id }
+        val ids=(replaced+after.map { it.id }).toList()
+        checkInput(ids.size in 1..200 && replaced.size==before.size && after.distinctBy { it.id }.size==after.size,
+            "交易重複或超出單次操作上限")
+        val existing=dao.matching(ids).associateBy { it.id }
         checkInput(before.all { existing[it.id] == it } &&
             after.all { it.id !in existing || it.id in replaced }, "資料已變更，請重新查詢")
         if(after.isNotEmpty()) {
-            val learned = current.rules.toMutableMap()
-            after.filter { it.memo.length in 1..64 }.forEach { learned[(if(it.income) "+" else "-")+it.memo]=it.category }
+            val learned=dao.read("rules")?.let { Json.decodeFromString<Map<String,String>>(it) }.orEmpty().toMutableMap()
+            after.filter { it.refundOf==null && it.memo.length in 1..64 }.forEach { learned[(if(it.income) "+" else "-")+it.memo]=it.category }
             dao.write(TerminalRecord("rules",Json.encodeToString(learned)))
         }
         dao.forgetRedo()
-        applyRows(dao,before,after)
+        val result=applyRows(dao,before,after)
         dao.record(Change(Json.encodeToString(before),Json.encodeToString(after)))
         dao.trim()
+        result
     }
 
-    private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>) {
-        before.forEach { dao.remove(it.id) }
-        dao.putAll(after)
-        requireNotNull(load()).validate()
+    private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>):Book {
+        // Editing an expense also moves its credits, including when undoing the edit.
+        val changes=after.filter { !it.income && before.any { old -> old.id==it.id && old.category!=it.category } }
+            .associate { it.id to it.category }
+        val refunds=if(changes.isEmpty()) emptyList() else orderedRows().mapNotNull { row ->
+            val category=changes[row.refundOf] ?: return@mapNotNull null
+            if(before.any { it.id==row.id }) null else row.copy(category=category)
+        }
+        writeRows(before,after+refunds)
+        val updated=requireNotNull(load())
+        val deleted=(updated.finance.deleted+before.map { it.id })-after.map { it.id }.toSet()
+        val result=if(deleted==updated.finance.deleted) updated else {
+            val finance=updated.finance.copy(deleted=deleted)
+            dao.write(TerminalRecord("finance",Json.encodeToString(finance)))
+            updated.copy(finance=finance)
+        }
+        result.validate()
+        return result
     }
 
     // Version 1 used a single JSON object or null per side.
@@ -134,11 +209,11 @@ abstract class LedgerDb: RoomDatabase() {
         val dao=journal()
         val original=requireNotNull(load())
         val next=original.moveCategory(income,from,to)
-        dao.putAll(next.entries.filterIndexed { i,e -> e!=original.entries[i] })
+        writeRows(emptyList(),next.entries.filterIndexed { i,e -> e!=original.entries[i] })
         dao.write(TerminalRecord("rules",Json.encodeToString(next.rules)))
         dao.write(TerminalRecord("finance",Json.encodeToString(next.finance)))
         fun remap(raw:String?)=Json.encodeToString(decode(raw).map {
-            if(it.income==income && it.category==from) it.copy(category=to) else it
+            it.remapCategory(income,from,to)
         })
         dao.changes().forEach { dao.update(it.copy(previous=remap(it.previous),current=remap(it.current))) }
     }
@@ -167,6 +242,7 @@ private fun open(key: SecretKey, data: ByteArray): ByteArray = Cipher.getInstanc
     doFinal(data, 12, data.size - 12)
 }
 
+@Synchronized
 fun openLedger(context: Context): LedgerDb {
     System.loadLibrary("sqlcipher")
     val alias = "cash.database.v1"

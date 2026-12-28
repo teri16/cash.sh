@@ -30,13 +30,13 @@ fun scheduleCheck(context:Context) {
     WorkManager.getInstance(context).enqueueUniquePeriodicWork("ledger-due",ExistingPeriodicWorkPolicy.KEEP,job)
 }
 
-fun LedgerDb.processDue(context:Context,background:Boolean=false):String {
+fun LedgerDb.processDue(context:Context,background:Boolean=false,onLoaded:(Book)->Unit={}):String {
     if(journal().settings()==null) return ""
     val notices=mutableListOf<String>()
     val reminders=mutableListOf<String>()
     val permitted=Build.VERSION.SDK_INT<33 ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED
-    changeFinance { current ->
+    val settledBook=changeFinance { current ->
         val day=current.finance.today()
         val month=YearMonth.from(day).toString()
         val monthly=!background && (day.dayOfMonth==1 || current.finance.lastReport.isNotBlank()) && current.finance.lastReport!=month
@@ -77,7 +77,8 @@ fun LedgerDb.processDue(context:Context,background:Boolean=false):String {
             .setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(open).setAutoCancel(true).build()
         runCatching { manager.notify(3,n) }
     }
-    if(background) load()?.let { book -> runCatching { context.drawWidgets(book); context.remind(book) } }
+    onLoaded(settledBook)
+    if(background) runCatching { context.drawWidgets(settledBook); context.remind(settledBook) }
     return notices.joinToString("\n")
 }
 

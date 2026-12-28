@@ -87,8 +87,9 @@ fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7):List<Entry> 
         val month=args.lastOrNull()=="-m"
         val key=(if(month) args.dropLast(1) else args).joinToString(" ")
         checkInput(key.isNotBlank(),"請輸入搜尋字詞")
+        val monthKey=YearMonth.from(today).toString()
         return rows.filter { (it.item+" "+it.note+" "+it.category).contains(key,true) &&
-            (!month || it.date.startsWith(YearMonth.from(today).toString())) }
+            (!month || it.date.startsWith(monthKey)) }
     }
     val cat=args.find { it.startsWith('@') }?.drop(1)
     val sign=args.find { it=="+" || it=="-" }
@@ -108,7 +109,9 @@ fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7):List<Entry> 
         else -> exact(period).let { it..it }
     }
     checkInput(!span.isEmpty(),"日期區間順序錯誤")
-    return rows.filter { LocalDate.parse(it.date) in span && (cat==null || it.category==cat) &&
+    val first=span.start.toString()
+    val last=span.endInclusive.toString()
+    return rows.filter { it.date>=first && it.date<=last && (cat==null || it.category==cat) &&
         (sign==null || it.income==(sign=="+")) }
 }
 

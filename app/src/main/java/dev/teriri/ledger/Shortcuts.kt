@@ -104,6 +104,9 @@ fun CommandPanel(vm:CashModel) {
                 val row=rows[i].getOrNull()
                 if(row!=null) {
                     Label(row.date+"  "+row.line(),mint,13)
+                    if(remember(rows,vm.book,i) { vm.book!!.entries.any(row::resembles) ||
+                        rows.take(i).any { it.getOrNull()?.resembles(row)==true } })
+                        Label("可能重複記帳，請核對",amber,13)
                     if(!row.income && row.amount>vm.book!!.settings.limit) Label("超過單筆支出門檻",coral)
                 } else {
                     Label(rows[i].exceptionOrNull()?.message ?: "請檢查輸入",coral,13)

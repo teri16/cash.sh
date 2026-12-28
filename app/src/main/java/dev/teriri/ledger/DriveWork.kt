@@ -77,7 +77,11 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
     override fun doWork():Result {
         val ctx=applicationContext
         if(!ctx.getDatabasePath("cash.db").exists()) return Result.success()
-        val db=try { openLedger(ctx) } catch(_:Exception){ return Result.retry() }
+        fun failure():Result {
+            if(!isStopped) runCatching { ctx.driveAlert(true) }
+            return Result.retry()
+        }
+        val db=try { openLedger(ctx) } catch(_:Exception){ return failure() }
         try {
             val settings=db.cloud()
             if(!settings.due(System.currentTimeMillis())) return Result.success()
@@ -95,7 +99,10 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
             val token=try {
                 val auth=Tasks.await(Identity.getAuthorizationClient(ctx).authorize(driveRequest()),45,TimeUnit.SECONDS)
                 if(auth.hasResolution()) null else auth.accessToken
-            } catch(_:Exception) { null }
+            } catch(_:Exception) {
+                record("暫時無法取得 Google 授權，將自動重試")
+                return Result.retry()
+            }
             if(token==null) {
                 record("請至設定 → Google Drive 重新授權")
                 return Result.success()
@@ -110,7 +117,7 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
                 if(e is java.io.IOException && runAttemptCount<3) return Result.retry()
             }
             return Result.success()
-        } catch(_:Exception) { return Result.retry() }
+        } catch(_:Exception) { return failure() }
         finally { db.close() }
     }
 }

@@ -57,8 +57,10 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         checkInput(rules.all { it.key.length in 2..65 && it.value.length in 1..32 }, "分類規則無效")
         UUID.fromString(s.ledgerId)
         checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value,existing=true) }, "別名無效")
-        checkInput(entries.size <= 500000 && entries.distinctBy { it.id }.size == entries.size, "帳目重複或過多")
+        checkInput(entries.size <= 500000,"帳目過多")
+        val indexed=HashMap<String,Entry>(entries.size)
         for (e in entries) {
+            checkInput(indexed.put(e.id,e)==null,"帳目重複")
             UUID.fromString(e.id)
             LocalDateTime.parse(e.time)
             LocalDate.parse(e.date)
@@ -70,7 +72,6 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         finance.validate()
         val scheduled=entries.mapNotNull { it.scheduleKey }
         checkInput(scheduled.toSet().size==scheduled.size && scheduled.all { it in finance.handled },"預定交易重複或未結算")
-        val indexed=entries.associateBy { it.id }
         entries.filter { it.refundOf!=null }.groupBy { it.refundOf }.forEach { (id,refunds) ->
             val original=indexed[id]
             checkInput(original!=null && !original.income && refunds.all { it.income } &&
@@ -98,7 +99,7 @@ private val known = mapOf("早餐" to "餐飲", "午餐" to "餐飲", "晚餐" t
 
 fun Book.suggest(item: String, income: Boolean): String {
     if(item.isBlank()) return ""
-    val matches = entries.asReversed().asSequence().filter { it.income == income && it.memo.isNotBlank() }
+    val matches = entries.asReversed().asSequence().filter { it.income == income && it.refundOf==null && it.memo.isNotBlank() }
     val options = if (income) finance.prefs.incomeOptions else finance.prefs.categories
     val prefix=if(income) "+" else "-"
     return options.firstOrNull { it==item } ?: rules[prefix+item] ?: matches.firstOrNull { it.memo == item }?.category
@@ -110,7 +111,7 @@ fun Book.suggest(item: String, income: Boolean): String {
 
 fun Book.categories(income:Boolean):List<String> {
     val base=if(income) finance.prefs.incomeOptions else finance.prefs.categories
-    return (base+entries.filter { it.income==income }.map { it.category }+
+    return (base+entries.filter { it.income==income && it.refundOf==null }.map { it.category }+
         finance.plans.filter { it.income==income }.map { it.category }+
         rules.filterKeys { it.startsWith(if(income) "+" else "-") }.values).distinct()
 }
@@ -119,8 +120,15 @@ fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
     val options=categories(income)
     checkInput(from in options && from!=to && to.isNotBlank() && to.length<=32,"請指定原分類與不同的替代分類")
     val moved=options.map { if(it==from) to else it }.distinct()
-    val prefs=if(income) finance.prefs.copy(incomeOptions=moved) else finance.prefs.copy(categories=moved)
-    val updated=entries.map { if(it.income==income && it.category==from) it.copy(category=to,item=if(it.item==from) "" else it.item) else it }
+    val prefix=if(income) "+" else "-"
+    val oldKey=prefix+from
+    val newKey=prefix+to
+    val original=finance.prefs
+    val tint=original.categoryTint.toMutableMap()
+    tint.remove(oldKey)?.let { if(newKey !in tint) tint[newKey]=it }
+    val next=original.copy(categoryOrder=original.categoryOrder.map { if(it==oldKey) newKey else it }.distinct(),categoryTint=tint)
+    val prefs=if(income) next.copy(incomeOptions=moved) else next.copy(categories=moved)
+    val updated=entries.map { it.remapCategory(income,from,to) }
     val plans=finance.plans.map { if(it.income==income && it.category==from) it.copy(category=to,item=if(it.item==from) to else it.item) else it }
     val learned=rules.mapValues { (key,value) ->
         if(key.startsWith(if(income) "+" else "-") && value==from) to else value
@@ -128,22 +136,39 @@ fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
     return copy(entries=updated,rules=learned,finance=finance.copy(prefs=prefs,plans=plans)).also { it.validate() }
 }
 
+fun Entry.remapCategory(isIncome:Boolean,from:String,to:String):Entry {
+    if((income && refundOf==null)!=isIncome || category!=from) return this
+    return copy(category=to,item=if(item==from) "" else item)
+}
+
 // Older records keep their original fields until the user edits them.
-val Entry.memo:String get()=listOf(item.takeUnless { it==category }.orEmpty(),note)
-    .filter(String::isNotBlank).distinct().joinToString(" · ")
+val Entry.memo:String get()=when {
+    item.isBlank() || item==category || item==note -> note.ifBlank { "" }
+    note.isBlank() -> item
+    else -> "$item · $note"
+}
 
 fun Entry.asCategoryEntry()=copy(item="",note=memo)
 
 fun Book.frequentCategories(income:Boolean):List<String> {
     val counts=entries.filter { it.income==income && it.refundOf==null }.groupingBy { it.category }.eachCount()
-    return categories(income).sortedByDescending { counts[it] ?: 0 }
+    val prefix=if(income) "+" else "-"
+    val order=finance.prefs.categoryOrder.withIndex().associate { it.value to it.index }
+    return categories(income).sortedWith(compareBy<String> { order[prefix+it] ?: Int.MAX_VALUE }
+        .thenByDescending { counts[it] ?: 0 })
 }
 
-fun Book.frequentNotes(income:Boolean,category:String):List<String> =
-    entries.asReversed().asSequence().filter { it.income==income && it.refundOf==null &&
+fun Book.frequentNotes(income:Boolean,category:String):List<String> {
+    val prefix=if(income) "+" else "-"
+    val prefs=finance.prefs
+    val pins=prefs.pinnedNotes.withIndex().associate { it.value to it.index }
+    return entries.asReversed().asSequence().filter { it.income==income && it.refundOf==null &&
         (category.isBlank() || it.category==category.trim()) }
         .map { it.memo }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
-        .entries.sortedByDescending { it.value }.take(finance.prefs.quick).map { it.key }
+        .entries.filterNot { prefix+it.key in prefs.hiddenNotes }
+        .sortedWith(compareBy<Map.Entry<String,Int>> { pins[prefix+it.key] ?: Int.MAX_VALUE }.thenByDescending { it.value })
+        .take(prefs.quick).map { it.key }
+}
 
 fun Book.confirmedCategory(memo:String,income:Boolean):String? {
     if(memo.isBlank()) return null
@@ -157,3 +182,12 @@ fun Book.needsCategory(row:Entry,raw:String):Boolean {
     if('@' in text || Regex("""\s-c\s+\S+""").containsMatchIn(text)) return false
     return row.memo.isNotBlank() && confirmedCategory(row.memo,row.income)==null
 }
+
+fun Entry.resembles(other:Entry):Boolean {
+    if(id==other.id || date!=other.date || amount!=other.amount || income!=other.income ||
+        category!=other.category || refundOf!=null || other.refundOf!=null || memo!=other.memo) return false
+    val seconds=java.time.Duration.between(LocalDateTime.parse(time),LocalDateTime.parse(other.time)).abs().seconds
+    return seconds<=120
+}
+
+fun Long.expenseText()=if(this<0) "+"+(-this).money() else "−"+money()

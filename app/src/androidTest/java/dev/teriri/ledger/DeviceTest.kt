@@ -38,6 +38,10 @@ class DeviceTest {
             screen.onNode(hasSetTextAction()).performTextReplacement(cmd)
             screen.onNodeWithText("Enter").performClick()
         }
+        send("午餐 334")
+        waitText("可能重複記帳")
+        screen.onNodeWithText("Cancel").performClick()
+        assertEquals(2666L,vm.book!!.assets)
         send("午餐 10")
         waitAssets(2656L)
         send("undo")
@@ -55,6 +59,9 @@ class DeviceTest {
         waitText("新備註，請確認分類")
         screen.onNodeWithText("Save").performScrollTo().performClick()
         waitAssets(2601L)
+        fun bounds(text:String)=screen.onNodeWithText(text,useUnmergedTree=true).fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds("午餐").left,bounds("咖啡").left,0.1f)
+        assertEquals(bounds("−334").right,bounds("−65").right,0.1f)
         send("昨天 早餐 50 @餐飲;午餐 120")
         screen.onNodeWithText("Confirm · 2").performScrollTo().performClick()
         waitAssets(2431L)
@@ -134,14 +141,22 @@ class DeviceTest {
             assertEquals(2650L,db.load()!!.assets)
             db.modify(db.load()!!.entries.single(),null)
             assertEquals(3000L,db.load()!!.assets)
+            assertTrue(entry.id in db.load()!!.finance.deleted)
+            assertTrue(db.load()!!.merge(original,true).entries.isEmpty())
             data
         }
         openLedger(context).use { db ->
+            val removed=db.load()!!.finance.deleted
             db.travel(false)
             assertEquals(2650L,db.load()!!.assets)
+            val undone=db.load()!!
+            assertTrue(undone.entries.single().id in removed)
+            assertEquals(removed-undone.entries.single().id,undone.finance.deleted)
             db.travel(true)
+            assertEquals(removed,db.load()!!.finance.deleted)
             assertEquals(3000L,db.load()!!.assets)
             assertTrue(runCatching { Backup.read(backup,"wrong-password") }.isFailure)
+            assertTrue(runCatching { Backup.read(backup.copyOf(backup.size-12),"device-test") }.isFailure)
             db.replace(Backup.read(backup,"device-test"))
             assertNull(db.journal().read("vaultPassword"))
             assertFalse(db.cloud().enabled)
@@ -192,10 +207,13 @@ class DeviceTest {
             waitText("Edit")
             screen.onNodeWithText("Edit").performScrollTo().performClick()
             waitText("編輯排程")
+            screen.onNodeWithText("進階設定 · 週期、結束日與提醒").performScrollTo().performClick()
+            screen.onNode(hasSetTextAction() and hasText("提前提醒天數（0–365）")).performScrollTo().performTextReplacement("5")
             screen.onNode(hasSetTextAction() and hasText("150")).performTextReplacement("180")
             screen.onNodeWithText("Save").performScrollTo().performClick()
             screen.onNodeWithText("Confirm").performClick()
             screen.waitUntil(15000) { !vm.busy && vm.book?.finance?.plans?.singleOrNull()?.amount==180L }
+            assertEquals(5,vm.book!!.finance.plans.single().lead)
             assertEquals(2516L,vm.book!!.assets)
             assertEquals(150L,vm.book!!.entries.single { it.recurring }.amount)
         } finally {
