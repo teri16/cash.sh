@@ -133,6 +133,8 @@ fun Panels(vm:CashModel) {
                         Button(onClick={vm.budget(value.toLong())},enabled=!vm.busy && (value.toLongOrNull()?:0)>0) { Text("立即套用") }
                         Button(onClick={vm.budget(value.toLong(),true)},enabled=!vm.busy && (value.toLongOrNull()?:0)>0) { Text("下月生效") }
                         TextButton(onClick={vm.budget(null)},enabled=!vm.busy) { Text("停用預算") }
+                        Rule()
+                        BudgetPlan(vm,requireNotNull(vm.book))
                     }
                     "本地備份","還原備份" -> {
                         if(vm.book!=null) TextButton(onClick={vm.panel="自動備份"}) { Text("自動備份與版本") }

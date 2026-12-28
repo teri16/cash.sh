@@ -17,7 +17,7 @@ private val syntax=mapOf(
     "add" to "add 金額 @分類 //備註",
     "alias" to "alias 簡稱 指令",
     "asset" to "asset invest / debt 名稱 餘額 · asset list / values",
-    "budget" to "budget 金額 · 設定預算",
+    "budget" to "budget set 金額 · budget cat 分類 金額 · budget goal 金額",
     "set" to "set · 開啟設定"
 )
 private val completions=(commands+listOf("sub all","sub pay","sub skip","sub pause","sub resume","sub history"))

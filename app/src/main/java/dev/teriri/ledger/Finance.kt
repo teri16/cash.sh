@@ -68,13 +68,17 @@ data class Finance(
     val noSpend:Set<String> = emptySet(),
     val prefs:Prefs=Prefs(),
     val deleted:Set<String> = emptySet(),
-    val valuations:List<Valuation> = emptyList()
+    val valuations:List<Valuation> = emptyList(),
+    val categoryCaps:Map<String,Long> = emptyMap(),
+    val savingGoal:Long=0
 ) {
     fun today(now:LocalDateTime=LocalDateTime.now()):LocalDate =
         now.toLocalDate().minusDays(if(now.toLocalTime()<LocalTime.parse(cutoff)) 1 else 0)
 
     fun validate() {
         prefs.validate()
+        checkInput(savingGoal in 0..MAX_AMOUNT && categoryCaps.size<=100,"預算目標無效")
+        categoryCaps.forEach { (name,amount) -> checkInput(amount>0,"分類上限無效"); withCap(name,amount) }
         checkInput(valuations.size<=5000 && valuations.distinctBy { it.key }.size==valuations.size,"估值重複或過多")
         valuations.forEach { it.validate() }
         deleted.forEach { UUID.fromString(it) }
@@ -110,14 +114,21 @@ fun Book.due(from:LocalDate,through:LocalDate):List<Due> = finance.plans.filterN
     (plan.dates(from,through)+pending).distinct().map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
 }.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
 
-fun Book.reserved(day:LocalDate):Long {
+fun Book.reserved(day:LocalDate)=reservedByCategory(day).values.sum()
+
+internal fun Book.reservedByCategory(day:LocalDate):Map<String,Long> {
     val first=day.withDayOfMonth(1)
-    val current=due(first,YearMonth.from(day).atEndOfMonth())
-        .filter { !it.rule.income && it.rule.unit!="once" }.sumOf { it.rule.amount ?: 0L }
-    val plans=finance.plans.filter { !it.cancelled && !it.income && it.unit!="once" }.associateBy { it.id }
-    val arrears=finance.waiting.keys.filter { it !in finance.handled && it.substringAfter('@')<first.toString() }
-        .sumOf { plans[it.substringBefore('@')]?.amount ?: 0L }
-    return current+arrears
+    val totals=mutableMapOf<String,Long>()
+    fun reserve(plan:Schedule) {
+        if(plan.income || plan.unit=="once" || plan.cancelled) return
+        val amount=plan.amount ?: return
+        totals[plan.category]=totals.getOrDefault(plan.category,0L)+amount
+    }
+    due(first,YearMonth.from(day).atEndOfMonth()).forEach { reserve(it.rule) }
+    val plans=finance.plans.associateBy { it.id }
+    finance.waiting.keys.filter { it !in finance.handled && it.substringAfter('@')<first.toString() }
+        .forEach { plans[it.substringBefore('@')]?.let(::reserve) }
+    return totals
 }
 
 fun Book.outstanding(today:LocalDate):List<Due> {
@@ -233,10 +244,22 @@ fun Book.adjust(target:Long,day:LocalDate,note:String):Book {
 }
 
 fun Book.alerts(day:LocalDate):Pair<Book,List<String>> {
-    val max=budget(day) ?: return this to emptyList()
-    val spent=summary(day).expense+reserved(day)
+    val max=budget(day)
+    if(max==null && finance.categoryCaps.isEmpty()) return this to emptyList()
     val month=YearMonth.from(day)
-    val new=finance.thresholds.filter { spent.toDouble()/max*100>=it && "$month/$it" !in finance.warned }
-    val f=finance.copy(warned=finance.warned+new.map { "$month/$it" })
-    return copy(finance=f) to new.map { "! 預算已達 $it% · 餘額 "+(max-spent).money() }
+    val messages=linkedMapOf<String,String>()
+    fun warn(key:String,label:String,limit:Long,used:Long) {
+        for(t in finance.thresholds) {
+            val id="$month/$key$t"
+            if(id !in finance.warned && used.toDouble()/limit*100>=t)
+                messages[id]="! "+label+"預算已達 $t% · 餘額 "+(limit-used).money()
+        }
+    }
+    if(max!=null) warn("","",max,summary(day).expense+reserved(day))
+    if(finance.categoryCaps.isNotEmpty()) {
+        val used=budgetView(day).used
+        finance.categoryCaps.forEach { (name,cap) -> warn("cat/$name/$cap/",name,cap,used[name] ?: 0L) }
+    }
+    if(messages.isEmpty()) return this to emptyList()
+    return copy(finance=finance.copy(warned=finance.warned+messages.keys)) to messages.values.toList()
 }

@@ -170,6 +170,14 @@ fun CashModel.financeCommand(cmd:String, current:Book) {
         }
         "budget" -> when(action) {
             null -> panel="每月預算"
+            "cat" -> {
+                checkInput(args.size>=4,"格式：budget cat 餐飲 5000")
+                setCap(args.drop(2).dropLast(1).joinToString(" ").removePrefix("@"),amount(args.last()))
+            }
+            "goal" -> {
+                checkInput(args.size==3,"格式：budget goal 10000")
+                setGoal(amount(args.last()))
+            }
             "warn" -> {
                 val thresholds=args.drop(2).map { it.removeSuffix("%").toInt() }.distinct().sorted()
                 checkInput(thresholds.isNotEmpty(),"例：budget warn 70 90 100")

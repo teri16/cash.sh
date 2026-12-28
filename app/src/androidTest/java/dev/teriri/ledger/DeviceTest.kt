@@ -125,6 +125,16 @@ class DeviceTest {
         screen.onNodeWithText("Back").performClick()
         waitText("今日支出")
         waitAssets(2666L)
+        send("budget cat 美食 400")
+        screen.waitUntil(15000) { !vm.busy }
+        assertEquals(vm.error,400L,vm.book!!.finance.categoryCaps["美食"])
+        send("budget goal 1200")
+        screen.waitUntil(15000) { !vm.busy }
+        assertEquals(vm.error,1200L,vm.book!!.finance.savingGoal)
+        send("budget")
+        waitText("每日可用")
+        waitText("距目標尚差")
+        screen.onNodeWithText("Cancel").performClick()
         send("asset")
         waitText("投資與負債")
         screen.onNodeWithText("Cancel").performClick()
@@ -191,6 +201,8 @@ class DeviceTest {
             assertNull(db.journal().read("vaultPassword"))
             assertFalse(db.cloud().enabled)
             val restored=db.load()!!
+            assertEquals(400L,restored.finance.categoryCaps["美食"])
+            assertEquals(1200L,restored.finance.savingGoal)
             assertEquals(-834L,restored.finance.portfolio().net(restored.assets))
             context.beforeRestore(restored,"snap-test")
             assertEquals(restored,Backup.read(context.noBackupFilesDir.resolve("before-restore.ledger").readBytes(),"snap-test"))

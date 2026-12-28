@@ -48,7 +48,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("介面與操作","外觀與字體","$theme · ${p.font} sp · 週${"一二三四五六日"[p.week-1]}起算","config","系統設定"),
         SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷備註 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
         SettingLink("介面與操作","快捷列與按鍵順序","${vm.shortcuts.size} 個按鍵 · ${p.rows} 列","keys","快捷列"),
-        SettingLink("帳本與預算","每月預算",b.budget(vm.day)?.money() ?: "未啟用","budget","每月預算"),
+        SettingLink("帳本與預算","每月預算",(b.budget(vm.day)?.money() ?: "未啟用")+" · 分類預算與儲蓄目標","budget","每月預算"),
         SettingLink("帳本與預算","預算警告",f.thresholds.joinToString(" / ") { "$it%" },"warn","預算警告"),
         SettingLink("帳本與預算","單筆支出提醒",b.settings.limit.money(),"limit","單筆支出提醒"),
         SettingLink("帳本與預算","帳務換日時間",f.cutoff,"cutoff","帳務換日時間"),

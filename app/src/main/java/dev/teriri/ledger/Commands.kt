@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 
 val commands = listOf("set","android","zero","privacy","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
     "add","edit","cp","rm","undo","redo","budget","version","help","history",
-    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","asset invest","asset debt","asset list","asset values","budget warn","cutoff","limit")
+    "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","asset invest","asset debt","asset list","asset values","budget warn","budget cat","budget goal","budget set","cutoff","limit")
 val reserved = commands + legacyBackupKeys + listOf("stat","sub","refund","rule","export","import","startup","lock")
 fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
     (name !in reserved || existing && name in setOf("drive","set")) && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
@@ -144,6 +144,7 @@ undo 復原 · redo 重做 · budget 預算
 sub 管理定期扣款 · 日期、價格、分類、備註
 sub all 查看編號 · sub next / pay / skip / pause / resume / rm
 明天 早餐 50 · refund 1 30 · asset set 5000
+budget cat 餐飲 5000 · budget goal 10000 · 0 停用
 cutoff 04:00 · limit 5000 · budget warn 70 90 100
 home 置頂總覽 · stat 分類與比較分析
 stat d / w / m / q / year / 30d

@@ -1,0 +1,98 @@
+package dev.teriri.ledger
+
+import androidx.compose.runtime.*
+import androidx.compose.material3.*
+import java.time.LocalDate
+import java.math.BigDecimal
+import java.math.RoundingMode
+
+internal fun savingsRate(income:Long,expense:Long):String =
+    if(income<=0) "無收入" else BigDecimal.valueOf(income-expense).movePointRight(2)
+        .divide(BigDecimal.valueOf(income),1,RoundingMode.HALF_UP).toPlainString()+"%"
+
+internal data class BudgetView(val remaining:Long?,val funds:Long,val daily:Long,
+    val reserved:Long,val forecast:Long,val saved:Long,val rate:String,val used:Map<String,Long>)
+
+internal fun Book.budgetView(day:LocalDate):BudgetView {
+    val month=day.toString().take(7)
+    val used=mutableMapOf<String,Long>()
+    var income=0L
+    var spent=0L
+    var ordinary=0L
+    for(row in entries) {
+        if(!row.date.startsWith(month)) continue
+        income+=row.netIncome
+        spent+=row.netExpense
+        if(!row.recurring) ordinary+=row.netExpense
+        if(row.netExpense!=0L) used[row.category]=used.getOrDefault(row.category,0L)+row.netExpense
+    }
+    val reserve=reservedByCategory(day)
+    reserve.forEach { (name,amount) -> used[name]=used.getOrDefault(name,0L)+amount }
+    val pending=reserve.values.sum()
+    val remaining=budget(day)?.minus(spent)?.minus(pending)
+    val funds=(assets-pending).coerceAtLeast(0)
+    val days=day.lengthOfMonth()-day.dayOfMonth
+    val daily=minOf(funds,remaining ?: funds).coerceAtLeast(0)/(days+1)
+    val future=BigDecimal.valueOf(ordinary.coerceAtLeast(0)).multiply(BigDecimal.valueOf(days.toLong()))
+        .divide(BigDecimal.valueOf(day.dayOfMonth.toLong()),0,RoundingMode.CEILING).longValueExact()
+    return BudgetView(remaining,funds,daily,pending,spent+pending+future,income-spent,savingsRate(income,spent),used)
+}
+
+internal fun Finance.withCap(category:String,amount:Long):Finance {
+    checkInput(category.isNotBlank() && category.length<=32 && category==category.trim() &&
+        category.none { it.isISOControl() } && amount in 0..MAX_AMOUNT,"請輸入有效分類和 0 至 12 位金額")
+    val caps=if(amount==0L) categoryCaps-category else categoryCaps+(category to amount)
+    checkInput(caps.size<=100,"最多設定 100 個分類預算")
+    return copy(categoryCaps=caps)
+}
+
+internal fun CashModel.setCap(category:String,value:Long) {
+    change("✓ "+category+if(value==0L) " 已停用分類預算" else " 每月預算 "+value.money()) {
+        checkInput(category in it.categories(false) || category in it.finance.categoryCaps,"找不到支出分類")
+        it.copy(finance=it.finance.withCap(category,value))
+    }
+}
+
+internal fun CashModel.setGoal(value:Long) {
+    change(if(value==0L) "✓ 已停用儲蓄目標" else "✓ 每月儲蓄目標 "+value.money()) {
+        checkInput(value in 0..MAX_AMOUNT,"儲蓄目標限 0 至 12 位整數")
+        it.copy(finance=it.finance.copy(savingGoal=value))
+    }
+}
+
+@Composable
+internal fun BudgetPlan(vm:CashModel,book:Book) {
+    val state=remember(book,vm.day) { book.budgetView(vm.day) }
+    val f=book.finance
+    val limit=book.budget(vm.day)
+    val goal=f.savingGoal
+    Label("每日可用 "+state.daily.money()+" 元 · 含今天",mint)
+    Label("預留扣款 "+state.reserved.money()+" · 可用資金 "+state.funds.money(),muted,13)
+    Label("預算餘額 "+(state.remaining?.money() ?: "未設定")+" · 預估月底支出 "+state.forecast.money())
+    if(limit!=null && state.forecast>limit) Label("預估超支 "+(state.forecast-limit).money(),coral)
+    Label("依本月日常淨支出均速推估，含固定扣款預留，未計未定金額。",muted,13)
+    Label("本月儲蓄 "+state.saved.money()+" · 儲蓄率 "+state.rate,blue)
+    if(goal>0) Label(if(state.saved>=goal) "已達每月目標 "+goal.money() else "距目標尚差 "+(goal-state.saved).money())
+    var target by remember(goal) { mutableStateOf(goal.takeIf { it>0 }?.toString().orEmpty()) }
+    Field("每月儲蓄目標（0 停用）",target,true) { target=it }
+    Button(enabled=!vm.busy && target.toLongOrNull() in 0L..MAX_AMOUNT,onClick={vm.setGoal(target.toLong())}) { Text("Save goal") }
+    Rule()
+    Label("分類預算 · 每月沿用",blue)
+    Label("包含預留扣款，獨立提醒，不會增加總預算。點選分類可修改。",muted,13)
+    val options=remember(book) { book.frequentCategories(false) }
+    var category by remember { mutableStateOf("") }
+    var cap by remember { mutableStateOf("") }
+    fun choose(name:String) { category=name; cap=f.categoryCaps[name]?.toString().orEmpty() }
+    Chips(options) { choose(it) }
+    Field("支出分類",category) { category=it }
+    Field("每月上限（0 停用）",cap,true) { cap=it }
+    Button(enabled=!vm.busy && category.isNotBlank() && cap.toLongOrNull() in 0L..MAX_AMOUNT,
+        onClick={vm.setCap(category.trim(),cap.toLong())}) { Text("Save limit") }
+    f.categoryCaps.forEach { (name,max) ->
+        val amount=state.used[name] ?: 0L
+        TextButton(onClick={choose(name)}) {
+            Text(name+"  "+amount.money()+" / "+max.money()+if(amount>max) " · 超支 "+(amount-max).money() else "",
+                color=if(amount>max) coral else mint)
+        }
+    }
+}

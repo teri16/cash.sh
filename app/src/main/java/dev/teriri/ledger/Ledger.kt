@@ -147,7 +147,12 @@ fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
     val learned=rules.mapValues { (key,value) ->
         if(key.startsWith(if(income) "+" else "-") && value==from) to else value
     }
-    return copy(entries=updated,rules=learned,finance=finance.copy(prefs=prefs,plans=plans)).also { it.validate() }
+    val caps=finance.categoryCaps
+    val renamed=if(income || from !in caps) caps else {
+        checkInput(to !in caps,"兩個分類都有預算，請先停用其中一個分類上限")
+        (caps-from)+(to to caps.getValue(from))
+    }
+    return copy(entries=updated,rules=learned,finance=finance.copy(prefs=prefs,plans=plans,categoryCaps=renamed)).also { it.validate() }
 }
 
 fun Entry.remapCategory(isIncome:Boolean,from:String,to:String):Entry {
