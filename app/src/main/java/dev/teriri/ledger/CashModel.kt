@@ -270,6 +270,21 @@ class CashModel(app: Application): AndroidViewModel(app) {
         }
     }
 
+    var auditResult by mutableStateOf("")
+    fun audit() {
+        if(busy) return
+        busy=true
+        error=""
+        auditResult="正在檢查帳本…"
+        panel="帳本檢查"
+        viewModelScope.launch {
+            try { auditResult=withContext(Dispatchers.IO) { db.audit() } }
+            catch(e:CancellationException) { throw e }
+            catch(_:Exception) { auditResult="無法完成帳本檢查。請保留原始資料，核對最近可用的備份。" }
+            finally { busy=false }
+        }
+    }
+
     fun submit(raw:String=input) {
         val current=book ?: return
         if (busy || raw.isBlank()) return
@@ -308,6 +323,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
                     persist()
                 }
                 cmd=="clear" || cmd=="cls" -> { previousLines=emptyList(); previousIds=emptyList(); messages=emptyList(); visible=false; persist() }
+                cmd=="audit" -> { input=""; audit() }
                 cmd=="version" || cmd=="about" -> log("cash.sh  "+BuildConfig.VERSION_NAME+" · TWD")
                 cmd=="sub" -> panel="定期與預定收支"
                 cmd=="stat" -> panel="統計分析"
@@ -431,7 +447,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
     fun budget(value: Long?,next:Boolean=false) {
         val month=java.time.YearMonth.from(day).plusMonths(if(next) 1 else 0)
         change("✓ 預算設定已更新 · "+month) {
-            it.copy(finance=it.finance.copy(budgets=it.finance.budgets+(month.toString() to value)))
+            val f=it.finance
+            val keep=if(it.budget(month.atDay(1))==value) f.warned else f.warned.filterNot {
+                key -> key.startsWith("$month/") && key.substringAfter('/').toIntOrNull()!=null
+            }.toSet()
+            it.copy(finance=f.copy(budgets=f.budgets+(month.toString() to value),warned=keep))
         }
     }
 

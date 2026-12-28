@@ -87,6 +87,7 @@ fun Panels(vm:CashModel) {
         text={
             Column(Modifier.verticalScroll(key(vm.panel) { rememberScrollState() }),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 when(vm.panel) {
+                    "帳本檢查" -> Label(vm.auditResult)
                     "投資與負債" -> PortfolioPanel(vm,requireNotNull(vm.book))
                     "定期與預定收支" -> SchedulePanel(vm,requireNotNull(vm.book))
                     "完整報表" -> {

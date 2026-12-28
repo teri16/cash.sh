@@ -31,6 +31,24 @@ class BudgetPlanTest {
         assertEquals("無收入",base.budgetView(day).rate)
         assertEquals(0L,book.copy(settings=book.settings.copy(budget=300)).budgetView(day).daily)
     }
+    @Test fun auditWarnsWithoutChangingEntries() {
+        assertTrue("檢查通過" in book.auditSummary())
+        val mismatch=book.copy(entries=listOf(rows.first().copy(date="2028-02-09")),
+            finance=book.finance.copy(deleted=setOf(rows.first().id)))
+        val report=mismatch.auditSummary()
+        assertTrue("日期與時間不一致" in report)
+        assertTrue("已刪除清單仍有交易" in report)
+        assertEquals("2028-02-09",mismatch.entries.single().date)
+    }
+    @Test fun exactThresholdAndNoRepeat() {
+        val f=book.finance.copy(thresholds=listOf(70),warned=setOf("2027-12/70"),categoryCaps=mapOf("餐飲" to 715L))
+        val below=book.copy(finance=f)
+        assertTrue(below.alerts(day).second.isEmpty())
+        val (at,messages)=below.copy(entries=rows+datedEntry("1 @餐飲",base,day)).alerts(day)
+        assertEquals(1,messages.size)
+        assertTrue(at.alerts(day).second.isEmpty())
+        assertFalse("2027-12/70" in at.finance.warned)
+    }
     @Test fun settingsRoundTripAndRename() {
         assertEquals(book,Backup.manualRead(Backup.manual(book,null),null))
         assertEquals(500L,book.moveCategory(false,"餐飲","美食").finance.categoryCaps["美食"])

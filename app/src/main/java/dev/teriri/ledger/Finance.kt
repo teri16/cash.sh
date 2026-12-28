@@ -248,10 +248,11 @@ fun Book.alerts(day:LocalDate):Pair<Book,List<String>> {
     if(max==null && finance.categoryCaps.isEmpty()) return this to emptyList()
     val month=YearMonth.from(day)
     val messages=linkedMapOf<String,String>()
+    val currentWarnings=finance.warned.filterTo(hashSetOf()) { it.startsWith("$month/") }
     fun warn(key:String,label:String,limit:Long,used:Long) {
         for(t in finance.thresholds) {
             val id="$month/$key$t"
-            if(id !in finance.warned && used.toDouble()/limit*100>=t)
+            if(id !in currentWarnings && used >= (limit*t+99)/100)
                 messages[id]="! "+label+"預算已達 $t% · 餘額 "+(limit-used).money()
         }
     }
@@ -261,5 +262,6 @@ fun Book.alerts(day:LocalDate):Pair<Book,List<String>> {
         finance.categoryCaps.forEach { (name,cap) -> warn("cat/$name/$cap/",name,cap,used[name] ?: 0L) }
     }
     if(messages.isEmpty()) return this to emptyList()
-    return copy(finance=finance.copy(warned=finance.warned+messages.keys)) to messages.values.toList()
+    val updated=copy(finance=finance.copy(warned=currentWarnings+messages.keys))
+    return updated to messages.values.toList()
 }

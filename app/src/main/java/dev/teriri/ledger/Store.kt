@@ -76,6 +76,13 @@ abstract class LedgerDb: RoomDatabase() {
         val revision=dao.read("rowsRevision")
         val snapshot=cached
         if(snapshot!=null && snapshot.revision==revision) return snapshot.entries
+        val entries=readRows()
+        rememberRows(entries,revision ?: newRevision())
+        return requireNotNull(cached).entries
+    }
+
+    private fun readRows():List<Entry> {
+        val dao=journal()
         val entries=ArrayList<Entry>()
         var cursor=Long.MIN_VALUE
         do {
@@ -84,8 +91,7 @@ abstract class LedgerDb: RoomDatabase() {
             cursor=page.lastOrNull()?.position ?: break
         } while(page.size==1000)
         entries.sortWith(order)
-        rememberRows(entries,revision ?: newRevision())
-        return requireNotNull(cached).entries
+        return entries
     }
 
     private fun newRevision():String {
@@ -125,11 +131,16 @@ abstract class LedgerDb: RoomDatabase() {
         rememberRows(rows,newRevision())
     }
 
+    internal fun audit():String = runInTransaction<String> {
+        // Inspect persisted rows without replacing the live snapshot.
+        requireNotNull(readBook(readRows())).auditSummary()
+    }
+
     fun load():Book? = if(inTransaction()) readBook() else runInTransaction<Book?> { readBook() }
 
-    private fun readBook() = journal().run {
+    private fun readBook(fresh:List<Entry>?=null) = journal().run {
         settings()?.let {
-            Book(it, orderedRows(),
+            Book(it, fresh ?: orderedRows(),
                 finance=read("finance")?.let { json -> Json.decodeFromString<Finance>(json) } ?: Finance(),
                 aliases=read("aliases")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),
                 rules=read("rules")?.let { json -> Json.decodeFromString<Map<String,String>>(json) }.orEmpty(),

@@ -62,6 +62,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("分類與指令","指令歷史","查詢或清除歷史","history","管理歷史"),
         SettingLink("系統與安全","通知、小工具與快速記帳","每日提醒 · $daily","android","Android 設定"),
         SettingLink("系統與安全","安全鎖與畫面隱私","$lock · 截圖、多工預覽","privacy","隱私"),
+        SettingLink("備份與資料","帳本檢查","檢查交易、退款及排程關聯","audit","帳本檢查"),
         SettingLink("備份與資料","本機自動備份","$local · 外部資料夾","auto","自動備份"),
         SettingLink("備份與資料","Google Drive",cloud,"drive","Google Drive"),
         SettingLink("備份與資料","手動備份","加密檔案或明文 JSON","backup","本地備份"),
@@ -90,6 +91,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
                             host.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
                                 "https://github.com/teri16/cash.sh/releases/latest".toUri()))
                         }.onFailure { vm.error="無法開啟瀏覽器" }
+                        "帳本檢查" -> vm.audit()
                         "重設偏好" -> vm.submit("config reset")
                         "匯出報表" -> { vm.reportFormat="csv"; vm.panel="匯出報表" }
                         else -> vm.panel=link.target

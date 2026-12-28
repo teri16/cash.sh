@@ -232,3 +232,26 @@ fun Entry.resembles(other:Entry):Boolean {
 }
 
 fun Long.expenseText()=if(this<0) "+"+(-this).money() else "−"+money()
+
+internal fun Book.auditSummary():String {
+    validate()
+    var dates=0
+    var deleted=0
+    var refunds=0
+    for(row in entries) {
+        if(row.date!=row.time.take(10)) dates++
+        if(row.id in finance.deleted) deleted++
+        if(row.refundOf!=null) refunds++
+    }
+    val plans=finance.plans.mapTo(hashSetOf()) { it.id }
+    val pending=finance.waiting.keys.count { it.substringBefore('@') !in plans || it in finance.handled }
+    val issues=listOf("日期與時間不一致" to dates,"已刪除清單仍有交易" to deleted,"待付款排程異常" to pending)
+        .filter { it.second>0 }
+    return buildString {
+        appendLine(if(issues.isEmpty()) "✓ 帳本資料檢查通過" else "請核對下列帳本紀錄")
+        appendLine("交易 ${entries.size} 筆 · 含退款 $refunds 筆")
+        appendLine("排程 ${plans.size} 筆 · 估值 ${finance.valuations.size} 筆")
+        for((label,count) in issues) appendLine("$label $count 筆")
+        append("僅檢查目前帳本，不會修改資料或驗證外部備份。")
+    }
+}
