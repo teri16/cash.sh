@@ -63,6 +63,7 @@
 
 - `Shortcuts.kt`：刪除輸入非空白時快捷列變成運算子鍵（`+ - × ÷ ( ) @ // ;` 與 `Tab + - @ / ~ = ;`、Clear）的分支，一併移除未使用的 `append`；輸入時該列留空，僅保留 ↑/↓ 導覽鍵。
 - `MainActivity.kt`：主輸入欄 `BasicTextField` 的 `keyboardOptions` 加上 `keyboardType=KeyboardType.Number`，開啟鍵盤預設為數字符號鍵盤，不再跳出注音或英文鍵盤。
+- 此變更以 versionCode 35 / versionName 1.8.6 發布（commit `56b0838`、tag `v1.8.6`），91 項單元測試、7 項模擬器測試通過，已驗證從 v1.8.5 原地升級。
 
 ## 已知限制
 
