@@ -16,8 +16,8 @@ fun activeKeys(keys:List<String>)=keys.filter { it in availableKeys }.distinct()
 
 @Composable
 private fun Key(name:String,enabled:Boolean,action:()->Unit) {
-    Label(name,blue,14,Modifier.clickable(enabled=enabled,onClick=action)
-        .padding(horizontal=9.dp,vertical=10.dp))
+    Label(name,blue,16,Modifier.clickable(enabled=enabled,onClick=action)
+        .padding(horizontal=12.dp,vertical=13.dp))
 }
 
 @Composable
