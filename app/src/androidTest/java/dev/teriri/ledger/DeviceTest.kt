@@ -37,6 +37,11 @@ class DeviceTest {
         screen.onNodeWithText("品項").assertDoesNotExist()
         screen.onNodeWithText("Save").performScrollTo().performClick()
         waitAssets(2666L)
+        screen.runOnIdle {
+            val selection=vm.rows
+            assertEquals(1,selection.size)
+            org.junit.Assert.assertSame(selection,vm.rows)
+        }
         assertEquals("午餐",vm.book!!.entries.single().note)
         assertEquals("",vm.book!!.entries.single().item)
         fun send(cmd:String) {
@@ -62,6 +67,7 @@ class DeviceTest {
         screen.onNode(isToggleable()).performScrollTo().performClick()
         screen.onNodeWithText("Confirm · 2").assertIsEnabled().performScrollTo().performClick()
         waitAssets(2646L)
+        screen.runOnIdle { assertEquals(3,vm.rows.size) }
         send("undo")
         waitAssets(2666L)
         send("午餐 10")

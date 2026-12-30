@@ -138,10 +138,15 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val assetLabel=if(holdings.active) "淨資產" else "總資產"
     val assetValue=holdings.net(summary.assets).money()
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
-    val rows = remember(book,vm.day,vm.filter) { vm.rows }
+    val rows = vm.rows
     val priorRows=remember(book,vm.previousIds) {
         val ids=vm.previousIds.filter(String::isNotBlank).toSet()
-        if(ids.isEmpty()) emptyMap() else book.entries.filter { it.id in ids }.associateBy { it.id }
+        if(ids.isEmpty()) emptyMap() else buildMap {
+            for(row in book.entries.asReversed()) {
+                if(row.id in ids) put(row.id,row)
+                if(size==ids.size) break
+            }
+        }
     }
     val scroll = rememberLazyListState()
     LaunchedEffect(vm.previousLines,vm.messages,vm.visible,vm.filter,rows.size) {

@@ -98,7 +98,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var visible by mutableStateOf(true)
     var messages by mutableStateOf(listOf<String>())
     private var old: Entry? = null
-    val rows get() = query(book?.entries.orEmpty(),filter,day,book?.finance?.prefs?.week ?: 7,book?.finance?.deleted.orEmpty())
+    // Share the displayed selection with edit, copy and delete until a query input changes.
+    val rows by derivedStateOf {
+        val current=book
+        query(current?.entries.orEmpty(),filter,day,current?.finance?.prefs?.week ?: 7,current?.finance?.deleted.orEmpty())
+    }
     init {
         viewModelScope.launch(Dispatchers.IO) {
             for (snapshot in writes) {

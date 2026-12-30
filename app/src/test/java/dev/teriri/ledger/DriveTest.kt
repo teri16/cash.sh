@@ -6,11 +6,12 @@ import java.io.ByteArrayInputStream
 
 class DriveTest {
     private val book=Book(Settings(500,null,100))
-    private val key="test-backup-key"
+    private val key=java.util.UUID.randomUUID().toString()
     private val ledger=book.settings.ledgerId
     private inner class Fake:CloudStore {
         var sent:ByteArray?=null
         var damaged=false
+        var missingId=false
         val removed=mutableListOf<String>()
         var failCleanup=false
         var listingFailed=false
@@ -28,7 +29,7 @@ class DriveTest {
         }
         override fun upload(bytes:ByteArray,ledger:String,auto:Boolean):String {
             sent=bytes
-            return "new"
+            return if(missingId) "" else "new"
         }
         override fun download(id:String)=if(damaged) byteArrayOf() else sent!!
         override fun trash(id:String) { check(!failCleanup); removed.add(id) }
@@ -56,6 +57,11 @@ class DriveTest {
     @Test fun manualNeverRotates() {
         val cloud=Fake()
         cloud.storeVerified(book,key,"owner",null)
+        assertTrue(cloud.removed.isEmpty())
+    }
+    @Test fun missingUploadIdPreservesVersions() {
+        val cloud=Fake().apply { missingId=true }
+        assertThrows(DriveVerificationFailed::class.java) { cloud.storeVerified(book,key,"owner",1) }
         assertTrue(cloud.removed.isEmpty())
     }
     @Test fun corruptedUploadPreservesVersions() {
@@ -96,7 +102,7 @@ class DriveTest {
         val file=cloud.versions().single { it.id=="new" }
         assertEquals(book,cloud.restoreVerified(file,key))
         assertTrue(runCatching { cloud.restoreVerified(file.copy(owner="different"),key) }.isFailure)
-        assertTrue(runCatching { cloud.restoreVerified(file,"wrong-key") }.isFailure)
+        assertTrue(runCatching { cloud.restoreVerified(file,java.util.UUID.randomUUID().toString()) }.isFailure)
         cloud.damaged=true
         assertTrue(runCatching { cloud.restoreVerified(file,key) }.isFailure)
     }

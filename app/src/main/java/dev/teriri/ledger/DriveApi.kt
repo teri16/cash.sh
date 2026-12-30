@@ -37,8 +37,11 @@ internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String
     val ledger=book.settings.ledgerId
     check(active())
     val id=upload(bytes,ledger,keep!=null)
-    if(!bytes.contentEquals(download(id))) throw DriveVerificationFailed()
+    if(id.isBlank() || !bytes.contentEquals(download(id))) throw DriveVerificationFailed()
     if(keep==null) return true
+    if(!active()) return false
+    // Only rotate old versions after verifying that the uploaded bytes restore the same ledger.
+    if(Backup.read(bytes,password)!=book) throw DriveVerificationFailed()
     val old=runCatching {
         val files=versions().filter { it.auto && it.owner==ledger }.distinctBy { it.id }
         val verified=files.singleOrNull { it.id==id } ?: return false
