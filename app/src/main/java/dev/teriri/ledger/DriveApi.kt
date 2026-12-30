@@ -11,6 +11,8 @@ import kotlinx.serialization.json.*
 internal const val DRIVE_LIMIT=BACKUP_LIMIT
 internal data class CloudFile(val id:String,val name:String,val created:String,val owner:String,val auto:Boolean)
 internal class DriveError(val code:Int):IOException()
+internal class DriveLedgerMismatch:IllegalArgumentException()
+internal class DriveVerificationFailed:IllegalStateException()
 internal class Reconnect:Exception()
 
 internal interface CloudStore {
@@ -23,7 +25,7 @@ internal interface CloudStore {
 
 internal fun CloudStore.restoreVerified(file:CloudFile,password:String):Book {
     val restored=Backup.read(download(file.id),password)
-    checkInput(restored.settings.ledgerId==file.owner,"雲端檔案的帳本識別碼不符，已停止還原")
+    if(restored.settings.ledgerId!=file.owner) throw DriveLedgerMismatch()
     return restored
 }
 
@@ -35,7 +37,7 @@ internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String
     val ledger=book.settings.ledgerId
     check(active())
     val id=upload(bytes,ledger,keep!=null)
-    check(bytes.contentEquals(download(id))) { "verification" }
+    if(!bytes.contentEquals(download(id))) throw DriveVerificationFailed()
     if(keep==null) return true
     val old=runCatching {
         val files=versions().filter { it.auto && it.owner==ledger }.distinctBy { it.id }

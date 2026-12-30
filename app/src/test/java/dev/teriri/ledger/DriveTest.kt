@@ -100,4 +100,18 @@ class DriveTest {
         cloud.damaged=true
         assertTrue(runCatching { cloud.restoreVerified(file,key) }.isFailure)
     }
+    @Test fun retriesAreBoundedAndSkipPermanentErrors() {
+        for(error in listOf(DriveError(408),DriveError(429),DriveError(503),java.io.IOException())) {
+            assertTrue(shouldRetryDrive(error,0))
+            assertTrue(shouldRetryDrive(error,2))
+            assertFalse(shouldRetryDrive(error,3))
+        }
+        for(code in listOf(400,401,403,404)) assertFalse(shouldRetryDrive(DriveError(code),0))
+        assertFalse(shouldRetryDrive(DriveVerificationFailed(),0))
+    }
+    @Test fun failureMessagesIdentifyRecoveryAction() {
+        assertTrue("停止還原" in driveMessage(DriveLedgerMismatch()))
+        assertTrue("保留舊版本" in driveMessage(DriveVerificationFailed()))
+        assertTrue("重新連結" in driveMessage(DriveError(401)))
+    }
 }

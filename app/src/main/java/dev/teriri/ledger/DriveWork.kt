@@ -13,7 +13,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 
-internal val driveScope=Scope("https://www.googleapis.com/auth/drive.file")
+internal val driveScope get()=Scope("https://www.googleapis.com/auth/drive.file")
 internal fun driveRequest()=AuthorizationRequest.builder().setRequestedScopes(listOf(driveScope)).build()
 internal const val DRIVE_JOB="cash-drive-auto"
 
@@ -55,9 +55,21 @@ internal fun Context.scheduleDrive(value:DriveSettings) {
     manager.enqueueUniquePeriodicWork(DRIVE_JOB,ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE,work)
 }
 
+internal fun shouldRetryDrive(error:Throwable,attempt:Int):Boolean = attempt<3 && when(error) {
+    is DriveError -> error.code==408 || error.code==429 || error.code in 500..599
+    is java.io.IOException, is java.util.concurrent.TimeoutException -> true
+    else -> false
+}
+
 internal fun driveMessage(e:Throwable):String=when(e) {
+    is DriveLedgerMismatch -> "雲端版本與帳本識別碼不符，已停止還原"
+    is DriveVerificationFailed -> "雲端備份驗證失敗，已保留舊版本"
+    is BackupTooLarge -> "備份超過容量限制，請檢查檔案大小"
     is Reconnect -> "請重新連結原 Google 帳號"
     is DriveError -> when(e.code) {
+        408 -> "Drive 連線逾時"
+        429 -> "Drive 請求過於頻繁"
+        in 500..599 -> "Drive 服務暫時無法使用（${e.code}）"
         401 -> "授權失效，請重新連結"
         403 -> "請檢查 Drive API、權限或雲端空間"
         404 -> "找不到雲端版本，請重新整理"
@@ -79,7 +91,7 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
         if(!ctx.getDatabasePath("cash.db").exists()) return Result.success()
         fun failure():Result {
             if(!isStopped) runCatching { ctx.driveAlert(true) }
-            return Result.retry()
+            return if(runAttemptCount<3) Result.retry() else Result.success()
         }
         val db=try { openLedger(ctx) } catch(_:Exception){ return failure() }
         try {
@@ -96,12 +108,16 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
                 }
                 if(notify && active()) ctx.driveAlert(!success)
             }
+            fun failedAttempt(message:String,retry:Boolean):Result {
+                if(isStopped) return Result.success()
+                record(message+if(retry) " · 將自動重試（${runAttemptCount+1}/3）" else "")
+                return if(retry) Result.retry() else Result.success()
+            }
             val token=try {
                 val auth=Tasks.await(Identity.getAuthorizationClient(ctx).authorize(driveRequest()),45,TimeUnit.SECONDS)
                 if(auth.hasResolution()) null else auth.accessToken
             } catch(_:Exception) {
-                record("暫時無法取得 Google 授權，將自動重試")
-                return Result.retry()
+                return failedAttempt("暫時無法取得 Google 授權",runAttemptCount<3)
             }
             if(token==null) {
                 record("請至設定 → Google Drive 重新授權")
@@ -113,8 +129,7 @@ class DriveWorker(ctx:Context,params:WorkerParameters):Worker(ctx,params) {
                 record(if(clean) "自動備份已驗證" else "已驗證，舊版本清理未完成",true)
             } catch(e:Exception) {
                 if(e is DriveError && e.code==401) ctx.clearDriveToken(token)
-                record(driveMessage(e))
-                if(e is java.io.IOException && runAttemptCount<3) return Result.retry()
+                return failedAttempt(driveMessage(e),shouldRetryDrive(e,runAttemptCount))
             }
             return Result.success()
         } catch(_:Exception) { return failure() }
