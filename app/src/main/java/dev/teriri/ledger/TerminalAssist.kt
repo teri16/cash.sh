@@ -24,7 +24,7 @@ private val completions=(commands+listOf("sub all","sub pay","sub skip","sub pau
     .filterNot { it.substringBefore(' ') in hiddenKeys }.distinct()
 
 internal fun historyMatches(history:List<String>,query:String):List<IndexedValue<String>> {
-    val terms=query.trim().split(Regex("""\s+"""))
+    val terms=query.trim().split(SPACES)
     return history.withIndex().filter { (_,cmd) -> terms.all { cmd.contains(it,true) } }
 }
 

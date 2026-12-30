@@ -20,6 +20,8 @@ val themes=linkedMapOf(
     "Mono" to "111111 F5F5F5 AAAAAA FFFFFF DDDDDD C9C9C9 666666 EEEEEE"
 )
 
+private val palettePattern = Regex("[0-9a-fA-F]{6}( [0-9a-fA-F]{6}){7}")
+
 @Serializable
 data class Prefs(
     val palette:String=themes.getValue("Modern"), val font:Int=15, val face:Int=0,
@@ -31,7 +33,7 @@ data class Prefs(
     val pinnedNotes:List<String> = emptyList(), val hiddenNotes:Set<String> = emptySet()
 ) {
     fun validate() {
-        checkInput(palette.matches(Regex("[0-9a-fA-F]{6}( [0-9a-fA-F]{6}){7}")) &&
+        checkInput(palette.matches(palettePattern) &&
             font in 11..21 && face in 0..2 && space in 2..12 && margin in 4..28 && large in 20..40 &&
             week in 1..7 && feedback in 0..2 && quick in 1..24 && rows in 1..3 &&
             categories.isNotEmpty() && incomeOptions.isNotEmpty() && (categories+incomeOptions).all { it.isNotBlank() && it.length<=32 },"設定值超出範圍")

@@ -4,11 +4,24 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 import kotlinx.serialization.Serializable
 
+// Shared, precompiled patterns: these run on every keystroke and command submission.
+internal val SPACES = Regex("""\s+""")
+private val aliasName = Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")
+private val daysAgo = Regex("""\d{1,4}天前""")
+private val weekDayWord = Regex("""[上本]週[日天一二三四五六]""")
+private val lastMonthDay = Regex("""上個?月\d{1,2}[日號]""")
+private val fullDate = Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")
+private val shortDate = Regex("""\d{1,2}/\d{1,2}""")
+private val optionFlag = Regex("""\s+-(c|d)\s+(\S+)""")
+private val clockTime = Regex("""\d{1,2}:\d{2}""")
+private val dayRange = Regex("""[1-9]\d{0,3}d""")
+private val yearMonthSlash = Regex("""\d{4}/\d{1,2}""")
+
 val commands = listOf("set","android","zero","privacy","home","overview","ls","ls m","ls y","ls w","ls year","ls 7d","find",
     "add","edit","cp","rm","undo","redo","budget","version","audit","help","history",
     "alias","unalias","rule","rule ls","clear","cls","asset","cat","config","about","stat","stat top","stat close","ls audit","stat compare","stat trend","stat year","stat cat","export","sub","sub next","refund","asset set","asset history","asset invest","asset debt","asset list","asset values","budget warn","budget cat","budget goal","budget set","cutoff","limit")
 val reserved = commands + legacyBackupKeys + listOf("stat","sub","refund","rule","export","import","startup","lock")
-fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(Regex("""[\p{L}][\p{L}0-9_-]{0,23}""")) &&
+fun validAlias(name:String, body:String,existing:Boolean=false) = name.matches(aliasName) &&
     (name !in reserved || existing && name in setOf("drive","set")) && body.isNotBlank() && body.length <= 256 && !body.contains('\n')
 
 fun expand(raw:String, aliases:Map<String,String>):String {
@@ -35,14 +48,14 @@ private fun dateOf(word:String, day:LocalDate,week:Int):LocalDate? {
         word=="今天" -> day
         word=="昨天" -> day.minusDays(1)
         word=="前天" -> day.minusDays(2)
-        word.matches(Regex("""\d{1,4}天前""")) -> day.minusDays(num!!.toLong())
-        word.matches(Regex("""[上本]週[日天一二三四五六]""")) ->
+        word.matches(daysAgo) -> day.minusDays(num!!.toLong())
+        word.matches(weekDayWord) ->
             weekStart(day,week).minusWeeks(if(word.startsWith("上")) 1 else 0)
                 .plusDays((("日一二三四五六".indexOf(word.last()).coerceAtLeast(0)-week+7)%7).toLong())
-        word.matches(Regex("""上個?月\d{1,2}[日號]""")) -> day.minusMonths(1).withDayOfMonth(num!!)
-        word.matches(Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}""")) ->
+        word.matches(lastMonthDay) -> day.minusMonths(1).withDayOfMonth(num!!)
+        word.matches(fullDate) ->
             LocalDate.of(parts[0].toInt(),parts[1].toInt(),parts[2].toInt())
-        word.matches(Regex("""\d{1,2}/\d{1,2}""")) -> LocalDate.of(day.year,parts[0].toInt(),parts[1].toInt())
+        word.matches(shortDate) -> LocalDate.of(day.year,parts[0].toInt(),parts[1].toInt())
         word in listOf("上個月","上月","上週","明天","後天","下週") -> throw IllegalArgumentException("請指定明確的過去日期")
         else -> null
     }
@@ -50,16 +63,15 @@ private fun dateOf(word:String, day:LocalDate,week:Int):LocalDate? {
 
 fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
     var text=raw.removePrefix("add ").trim()
-    val options=Regex("""\s+-(c|d)\s+(\S+)""")
     var explicit:String?=null
     var cat=""
-    text=options.replace(text.substringBefore("//")) {
+    text=optionFlag.replace(text.substringBefore("//")) {
         if(it.groupValues[1]=="d") explicit=it.groupValues[2] else cat=" @"+it.groupValues[2]
         ""
     }.trim()+cat+if("//" in text) " //"+text.substringAfter("//") else ""
     val token=text.substringBefore(' ')
     // A leading fraction followed by just an item is an expression, not a date.
-    val fraction=token.matches(Regex("""\d{1,2}/\d{1,2}""")) &&
+    val fraction=token.matches(shortDate) &&
         text.substringAfter(' ',"").none(Char::isDigit)
     val date=when {
         explicit!=null -> requireNotNull(dateOf(explicit!!,today,book.finance.prefs.week)) { "日期格式錯誤" }
@@ -68,7 +80,7 @@ fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
     }
     if (date!=null && explicit==null) text=text.removePrefix(token).trim()
     val clock=text.substringBefore(' ')
-    val time=if(clock.matches(Regex("""\d{1,2}:\d{2}"""))) {
+    val time=if(clock.matches(clockTime)) {
         text=text.removePrefix(clock).trim()
         LocalTime.of(clock.substringBefore(':').toInt(),clock.substringAfter(':').toInt())
     } else LocalTime.now()
@@ -83,7 +95,7 @@ fun datedEntry(raw:String, book:Book, today:LocalDate):Entry {
 
 fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7,deleted:Set<String> = emptySet()):List<Entry> {
     if(cmd=="ls audit") return rows.filter { it.date!=it.time.take(10) || it.id in deleted }
-    val args=cmd.split(Regex("""\s+""")).drop(1)
+    val args=cmd.split(SPACES).drop(1)
     if(cmd.startsWith("find ")) {
         val month=args.lastOrNull()=="-m"
         val key=(if(month) args.dropLast(1) else args).joinToString(" ")
@@ -104,8 +116,8 @@ fun query(rows:List<Entry>, cmd:String, today:LocalDate,week:Int=7,deleted:Set<S
         period=="w" -> weekStart(today,week)..today
         period=="m" -> today.withDayOfMonth(1)..today
         period=="year" -> today.withDayOfYear(1)..today
-        period.matches(Regex("""[1-9]\d{0,3}d""")) -> today.minusDays(period.dropLast(1).toLong()-1)..today
-        period.matches(Regex("""\d{4}/\d{1,2}""")) -> YearMonth.of(period.take(4).toInt(),period.drop(5).toInt()).run { atDay(1)..atEndOfMonth() }
+        period.matches(dayRange) -> today.minusDays(period.dropLast(1).toLong()-1)..today
+        period.matches(yearMonthSlash) -> YearMonth.of(period.take(4).toInt(),period.drop(5).toInt()).run { atDay(1)..atEndOfMonth() }
         '~' in period -> exact(period.substringBefore('~'))..exact(period.substringAfter('~'))
         else -> exact(period).let { it..it }
     }
@@ -121,7 +133,7 @@ fun eligibleReplay(cmd:String) = cmd.startsWith("=") || cmd.substringBefore(' ')
 
 fun selectedRows(arg:String, rows:List<Entry>):List<Entry> {
     fun index(s:String)=requireNotNull(s.toIntOrNull()?.takeIf { it in 1..rows.size }) { "請指定清單中的有效編號" }
-    return arg.split(Regex("""\s+""")).flatMap {
+    return arg.split(SPACES).flatMap {
         val first=index(it.substringBefore('~'))
         val last=index(it.substringAfter('~'))
         checkInput(last>=first && last-first<100,"每次最多 100 筆，請檢查範圍")

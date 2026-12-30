@@ -13,7 +13,10 @@ import java.time.LocalDate
 import java.text.NumberFormat
 import java.util.Locale
 
-fun Long.money() = NumberFormat.getIntegerInstance(Locale.US).format(this)
+// NumberFormat is not thread-safe; give each thread one cached instance instead of
+// rebuilding it (with its locale data) on every amount rendered.
+private val amountFormat = ThreadLocal.withInitial { NumberFormat.getIntegerInstance(Locale.US) }
+fun Long.money() = amountFormat.get()!!.format(this)
 fun Entry.line() = category + (if(memo.isBlank()) "" else "  "+memo) + "  " + (if (income) "+" else "−") + amount.money()
 
 class CashModel(app: Application): AndroidViewModel(app) {
@@ -77,6 +80,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
     var toDelete by mutableStateOf(listOf<Entry>())
     var shortcuts by mutableStateOf(defaultKeys)
     private val writes = kotlinx.coroutines.channels.Channel<Session>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private val historyJump = Regex("![0-9]+")
     fun persist() {
         if (ready) writes.trySend(Session(day.toString(),history,messages,previousLines,filter,visible,previousIds))
     }
@@ -295,7 +299,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
         val entered=raw.trim()
         error=""
         try {
-            if (entered=="!!" || entered.matches(Regex("![0-9]+"))) {
+            if (entered=="!!" || entered.matches(historyJump)) {
                 val n=if(entered=="!!") 1 else entered.drop(1).toIntOrNull() ?: 0
                 replay(requireNotNull(history.getOrNull(n-1)) { "找不到歷史指令" })
                 return

@@ -167,8 +167,8 @@ fun SettingForm(vm:CashModel,b:Book) {
         val single=v.none { it.isWhitespace() } && !v.startsWith("+")
         when(vm.panel) {
             "單筆支出提醒" -> apply("limit $v")
-            "預算警告" -> save("budget warn $v",v.split(Regex("""\s+""")).all { it.toIntOrNull() in 1..1000 })
-            "帳務換日時間" -> save("cutoff $v",v.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")))
+            "預算警告" -> save("budget warn $v",v.split(SPACES).all { it.toIntOrNull() in 1..1000 })
+            "帳務換日時間" -> save("cutoff $v",v.matches(clockInput))
             "資產校正" -> apply("asset set $v $other")
             "收支分類" -> save(if(other.isBlank()) "cat add $sign $v" else "cat mv $sign $v $other",single && other.none { it.isWhitespace() })
             "分類規則" -> {

@@ -198,11 +198,12 @@ fun Book.confirmedCategory(memo:String,income:Boolean):String? {
 fun Book.needsCategory(row:Entry,raw:String):Boolean {
     if(row.category.isBlank()) return true
     val text=raw.substringBefore("//")
-    if('@' in text || Regex("""\s-c\s+\S+""").containsMatchIn(text)) return false
+    if('@' in text || explicitCategoryFlag.containsMatchIn(text)) return false
     return row.memo.isNotBlank() && confirmedCategory(row.memo,row.income)==null
 }
 
 private val duplicateWindow=java.time.Duration.ofMinutes(2)
+private val explicitCategoryFlag=Regex("""\s-c\s+\S+""")
 
 internal fun duplicateSources(existing:List<Entry>,rows:List<Entry?>):Map<Int,String> {
     val matches=mutableMapOf<Int,String>()

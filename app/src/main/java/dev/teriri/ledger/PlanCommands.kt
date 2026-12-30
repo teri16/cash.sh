@@ -4,8 +4,18 @@ import java.time.*
 import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 
+private val scheduleFlags=Regex("""(?:^|\s)(manual|auto|lead=\d+|end=\S+)(?=\s|$)""")
+private val weeklyToken=Regex("每週[一二三四五六日天]")
+private val monthlyToken=Regex("""每月(\d{1,2}[日號]|底)""")
+private val everyMonths=Regex("""每\d+個?月""")
+private val yearlyToken=Regex("""每年\d+月\d+[日號]""")
+private val onceDate=Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}/\d{1,2}""")
+private val englishSchedule=Regex("""(.+)\s+(\S+)\s+(monthly|weekly|yearly)\s+(\S+)""")
+private val amountPlaceholder=Regex("""(?<!\S)([+-]?)\?(?!\S)""")
+private val planDate=Regex("""(\d{4}[-/])?\d{1,2}[-/]\d{1,2}""")
+
 fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
-    val flags=Regex("""(?:^|\s)(manual|auto|lead=\d+|end=\S+)(?=\s|$)""")
+    val flags=scheduleFlags
     val main=raw.substringBefore("//").trim()
     val memo=if("//" in raw) " //"+raw.substringAfter("//") else ""
     val args=flags.findAll(main).map { it.groupValues[1] }.toList()
@@ -23,24 +33,24 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
             "once"
         }
         token=="每日" || token=="每天" -> "day"
-        token.matches(Regex("每週[一二三四五六日天]")) -> {
+        token.matches(weeklyToken) -> {
             val weekday="一二三四五六日".indexOf(token.last()).let { if(it<0) 7 else it+1 }
             first=today.with(TemporalAdjusters.nextOrSame(DayOfWeek.of(weekday)))
             "week"
         }
-        token.matches(Regex("""每月(\d{1,2}[日號]|底)""")) -> {
+        token.matches(monthlyToken) -> {
             anchor=if(token=="每月底") 31 else token.filter(Char::isDigit).toInt()
             checkInput(anchor in 1..31,"每月日期需介於 1 到 31")
             first=today.withDayOfMonth(minOf(anchor,today.lengthOfMonth()))
             if(first<today) first=today.plusMonths(1).run { withDayOfMonth(minOf(anchor,lengthOfMonth())) }
             "month"
         }
-        token.matches(Regex("""每\d+個?月""")) -> {
+        token.matches(everyMonths) -> {
             interval=token.filter(Char::isDigit).toInt()
             anchor=today.dayOfMonth
             "month"
         }
-        token.matches(Regex("""每年\d+月\d+[日號]""")) -> {
+        token.matches(yearlyToken) -> {
             val month=token.substringAfter("年").substringBefore("月").toInt()
             anchor=token.substringAfter("月").dropLast(1).toInt()
             MonthDay.of(month,anchor)
@@ -48,14 +58,14 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
             if(first<today) first=MonthDay.of(month,anchor).atYear(today.year+1)
             "year"
         }
-        token.matches(Regex("""\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}/\d{1,2}""")) -> {
+        token.matches(onceDate) -> {
             val parts=token.split('/','-').map { it.toInt() }
             first=LocalDate.of(if(parts.size==2) today.year else parts[0],parts[parts.size-2],parts.last())
             checkInput(first>=today,"預定日期不可早於今天")
             "once"
         }
         else -> {
-            val match=Regex("""(.+)\s+(\S+)\s+(monthly|weekly|yearly)\s+(\S+)""").matchEntire(text)
+            val match=englishSchedule.matchEntire(text)
                 ?: throw IllegalArgumentException("例：每月28日 Netflix 320 @訂閱 或 sub add Netflix 320 monthly 28")
             val (item,value,period,date)=match.destructured
             val prefix=when(period) {
@@ -67,7 +77,7 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
         }
     }
     val amountPart=body.substringBefore('@')
-    val placeholder=Regex("""(?<!\S)([+-]?)\?(?!\S)""")
+    val placeholder=amountPlaceholder
     val floating=placeholder.containsMatchIn(amountPart)
     checkInput(placeholder.findAll(amountPart).count()<=1,"只能指定一個浮動金額")
     if(floating) body=placeholder.replace(amountPart) { it.groupValues[1]+"1" }+body.removePrefix(amountPart)
@@ -82,7 +92,7 @@ fun schedule(raw:String,book:Book,today:LocalDate):Schedule {
 fun futureInput(cmd:String,today:LocalDate):Boolean {
     val first=cmd.substringBefore(' ')
     if(first in listOf("明天","後天") || first.startsWith("每")) return true
-    if(!first.matches(Regex("""(\d{4}[-/])?\d{1,2}[-/]\d{1,2}""")) ||
+    if(!first.matches(planDate) ||
         cmd.substringAfter(' ',"").none(Char::isDigit)) return false
     val p=first.split('/','-').map(String::toInt)
     return LocalDate.of(if(p.size==3) p[0] else today.year,p[p.size-2],p.last())>today
@@ -121,7 +131,7 @@ fun paymentValue(args:List<String>,rule:Schedule):Long? =
     if(args.size<=3) rule.amount else Calculator(args.drop(3).joinToString(" ")).amount()
 
 fun CashModel.financeCommand(cmd:String, current:Book) {
-    val args=cmd.split(Regex("""\s+"""))
+    val args=cmd.split(SPACES)
     val verb=args[0]
     val action=args.getOrNull(1)
     val f=current.finance

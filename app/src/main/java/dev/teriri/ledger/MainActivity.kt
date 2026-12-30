@@ -26,6 +26,10 @@ import androidx.compose.ui.unit.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// DateTimeFormatter is thread-safe; build the patterns once instead of per recomposition.
+private val headerDayFormat = DateTimeFormatter.ofPattern("M月d日 E",Locale.TAIWAN)
+private val monthHeaderFormat = DateTimeFormatter.ofPattern("yyyy年MM月")
+
 class MainActivity : ComponentActivity() {
     private val model by viewModels<CashModel>()
     var launch by mutableStateOf<android.content.Intent?>(null)
@@ -115,7 +119,7 @@ fun CashScreen(vm: CashModel) {
         Row(Modifier.fillMaxWidth(), verticalAlignment=Alignment.CenterVertically) {
             Label(">_ ",mint,20)
             Text("cash.sh",Modifier.weight(1f),style=mono,fontWeight=FontWeight.Bold,fontSize=20.sp)
-            Label(vm.day.format(DateTimeFormatter.ofPattern("M月d日 E",Locale.TAIWAN)), muted,14)
+            Label(vm.day.format(headerDayFormat), muted,14)
         }
         Rule()
         if (!vm.ready) Label(vm.error.ifBlank { "正在開啟加密帳本…" },muted)
@@ -172,7 +176,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         Label(assetLabel+" "+assetValue+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
         Label("本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
     } else {
-        PairLine("❯ overview",vm.day.format(DateTimeFormatter.ofPattern("yyyy年MM月"))+" · TWD",muted)
+        PairLine("❯ overview",vm.day.format(monthHeaderFormat)+" · TWD",muted)
         PairLine(assetLabel,assetValue)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Label("本月收支餘 ",size=14)

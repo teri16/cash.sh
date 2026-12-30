@@ -266,9 +266,14 @@ private fun open(key: SecretKey, data: ByteArray): ByteArray = Cipher.getInstanc
     doFinal(data, 12, data.size - 12)
 }
 
+@Volatile private var sqlcipherLoaded=false
+
 @Synchronized
 fun openLedger(context: Context): LedgerDb {
-    System.loadLibrary("sqlcipher")
+    if(!sqlcipherLoaded) {
+        System.loadLibrary("sqlcipher")
+        sqlcipherLoaded=true
+    }
     val alias = "cash.database.v1"
     val name = "cash.db"
     val file = android.util.AtomicFile(context.noBackupFilesDir.resolve("wrapped.key"))

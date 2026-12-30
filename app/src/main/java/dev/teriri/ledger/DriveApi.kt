@@ -9,6 +9,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlinx.serialization.json.*
 
 internal const val DRIVE_LIMIT=BACKUP_LIMIT
+private val fileId=Regex("[A-Za-z0-9_-]+")
 internal data class CloudFile(val id:String,val name:String,val created:String,val owner:String,val auto:Boolean)
 internal class DriveError(val code:Int):IOException()
 internal class DriveLedgerMismatch:IllegalArgumentException()
@@ -74,7 +75,7 @@ internal class DriveApi(private val token:String):CloudStore {
     private val marker="appProperties has { key='cashSh' and value='v1' }"
     private val folderMime="application/vnd.google-apps.folder"
     private fun encode(value:String)=URLEncoder.encode(value,"UTF-8")
-    private fun safe(id:String)=id.also { require(it.matches(Regex("[A-Za-z0-9_-]+"))) }
+    private fun safe(id:String)=id.also { require(fileId.matches(it)) }
     private fun request(path:String,body:ByteArray?=null,type:String="application/json; charset=UTF-8",
                         patch:Boolean=false,media:Boolean=false,upload:Boolean=false,sessionSize:Int?=null,put:Boolean=false):ByteArray {
         val root=if(upload) "https://www.googleapis.com/upload/drive/v3/" else base

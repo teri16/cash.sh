@@ -18,6 +18,8 @@ import java.security.MessageDigest
 val Context.privacy get()=getSharedPreferences("privacy",Context.MODE_PRIVATE)
 val LocalHost=staticCompositionLocalOf<MainActivity> { error("缺少主畫面") }
 
+private val pinPattern = Regex("[0-9]{6,12}")
+
 internal fun hashPin(pin:String,salt:ByteArray):ByteArray {
     val spec=javax.crypto.spec.PBEKeySpec(pin.toCharArray(),salt,600000,256)
     return try { javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded }
@@ -66,7 +68,7 @@ fun PrivacyPanel(vm:CashModel) {
     Label("遺失自訂 PIN 將無法開啟帳本，請先另存加密備份。",coral,13)
     Field("自訂 PIN（6–12 位數）",pin,secret=true){if(!busy) pin=it}
     Field("再次輸入",second,secret=true){if(!busy) second=it}
-    Button(enabled=!busy && pin==second && pin.matches(Regex("[0-9]{6,12}")),onClick={
+    Button(enabled=!busy && pin==second && pin.matches(pinPattern),onClick={
         val submitted=pin
         busy=true
         scope.launch(Dispatchers.Main.immediate) {

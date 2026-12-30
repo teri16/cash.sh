@@ -16,6 +16,8 @@ import java.time.*
 fun Context.route(key:String)=Intent(this,MainActivity::class.java).setAction("cash.$key")
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
+internal val clockInput = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
+
 fun Context.installActions() {
     val shortcuts=getSystemService(ShortcutManager::class.java)
     val actions=linkedMapOf("quick" to "快速記帳","today" to "今日明細","month" to "本月統計","sub" to "定期扣款")
@@ -119,7 +121,7 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
     TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+listOf("隱藏","備註","備註及金額")[detail]) }
     TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
     TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
-    Button(enabled=time.isEmpty() || time.matches(Regex("([01][0-9]|2[0-3]):[0-5][0-9]")),onClick={
+    Button(enabled=time.isEmpty() || time.matches(clockInput),onClick={
         p.edit { putString("daily",time).putBoolean("always",always).putBoolean("pinNotice",pin)
             .putInt("detail",detail).putBoolean("again",again).putBoolean("amounts",amounts) }
         scheduleDaily(ctx)

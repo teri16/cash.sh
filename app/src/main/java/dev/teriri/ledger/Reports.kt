@@ -5,6 +5,10 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.roundToLong
 
+private val reportDayRange = Regex("""[1-9]\d{0,3}d""")
+private val reportYear = Regex("""\d{4}""")
+private val reportYearMonth = Regex("""\d{4}[-/]\d{1,2}""")
+
 data class Period(val start:LocalDate,val end:LocalDate) {
     init { checkInput(start<=end,"日期區間無效") }
     val days get()=ChronoUnit.DAYS.between(start,end)+1
@@ -26,9 +30,9 @@ fun reportPeriod(arg:String,now:LocalDate,week:Int=7):Period {
         arg=="m" -> Period(month.atDay(1),now)
         arg=="q" -> Period(now.withDayOfMonth(1).minusMonths((now.monthValue-1)%3L),now)
         arg=="year" -> Period(now.withDayOfYear(1),now)
-        arg.matches(Regex("""[1-9]\d{0,3}d""")) -> Period(now.minusDays(arg.dropLast(1).toLong()-1),now)
-        arg.matches(Regex("""\d{4}""")) -> Year.parse(arg).run { Period(atDay(1),minOf(atMonth(12).atEndOfMonth(),now)) }
-        arg.matches(Regex("""\d{4}[-/]\d{1,2}""")) -> YearMonth.of(arg.take(4).toInt(),arg.drop(5).toInt()).run {
+        reportDayRange.matches(arg) -> Period(now.minusDays(arg.dropLast(1).toLong()-1),now)
+        reportYear.matches(arg) -> Year.parse(arg).run { Period(atDay(1),minOf(atMonth(12).atEndOfMonth(),now)) }
+        reportYearMonth.matches(arg) -> YearMonth.of(arg.take(4).toInt(),arg.drop(5).toInt()).run {
             Period(atDay(1),minOf(atEndOfMonth(),now))
         }
         '~' in arg -> Period(date(arg.substringBefore('~')),minOf(date(arg.substringAfter('~')),now))
@@ -45,14 +49,14 @@ private fun bar(amount:Long,max:Long):String {
 data class Report(val span:Period,val rows:List<Entry>,val lines:List<String>)
 
 fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report {
-    val args=command.trim().split(Regex("""\s+""")).drop(1)
+    val args=command.trim().split(SPACES).drop(1)
     val modes=listOf("close","top","cat","trend","compare","asset","summary")
     val switches=listOf("--daily","--sub","sub","--full","--count","--max","--avg","--amount")
     val mode=args.firstOrNull { it in modes } ?: "summary"
     val period=args.filterNot { it in modes || it in switches || it.startsWith('@') }
     checkInput(period.size<=1 && args.count { it in modes }<=1,"例：stat top m --count")
     val scope=period.firstOrNull() ?: if(mode=="close") YearMonth.from(now).minusMonths(1).toString() else "m"
-    if(mode=="close") checkInput(args.size==1+period.size && (scope=="m" || scope.matches(Regex("""\d{4}[-/]\d{1,2}"""))),"例：stat close 2026-11")
+    if(mode=="close") checkInput(args.size==1+period.size && (scope=="m" || reportYearMonth.matches(scope)),"例：stat close 2026-11")
     val span=if(mode=="trend" && period.isEmpty()) Period(now.withDayOfMonth(1).minusMonths(5),now)
         else reportPeriod(scope,now,week)
     val category=args.firstOrNull { it.startsWith('@') }?.drop(1)
@@ -156,7 +160,7 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
                 .entries.sortedByDescending { it.value }.forEach { (name,value) ->
                     lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
                 }
-            if(scope=="year" || scope.matches(Regex("""\d{4}"""))) {
+            if(scope=="year" || reportYear.matches(scope)) {
                 lines.add("月份   收入 / 支出 / 結餘")
                 val byMonth=rows.groupBy { it.date.substring(5,7).toInt() }
                 for(m in 1..span.end.monthValue) {

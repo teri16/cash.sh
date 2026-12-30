@@ -4,6 +4,15 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.LocalDateTime
 
+// Precompiled once; parseEntry runs on every keystroke of the input assist.
+private const val calcChars = """[+\-0-9.*/×÷()（）\s]"""
+private val dateBody = Regex("""^\d{1,2}[/\-]\d{1,2}\s+.*\s+\d""")
+private val itemAmount = Regex("^(${calcChars}+)([^+\\-0-9.*/×÷()（）\\s].*)$")
+private val trailingAmount = Regex("^(.+?)\\s+(${calcChars}+)$")
+private val trailingAmountStrict = Regex("^(.+?[^0-9.*/×÷+\\-()（）])(${calcChars}+)$")
+private val numericBody = Regex("${calcChars}+")
+private val mixedRun = Regex("""\d\s+\D""")
+
 // Keep divisions exact until the final TWD rounding step.
 private data class Fraction(val n: BigDecimal, val d: BigDecimal = BigDecimal.ONE) {
     fun combine(op: Char, b: Fraction): Fraction = when (op) {
@@ -71,19 +80,18 @@ fun parseEntry(input: String, book: Book, old: Entry? = null): Entry {
     checkInput(!body.contains(';') && !body.contains('；') &&
         !body.startsWith("=") && !body.startsWith("昨天") && !body.startsWith("明天") &&
         !body.startsWith("前天") && !body.startsWith("上週") &&
-        !Regex("""^\d{1,2}[/\-]\d{1,2}\s+.*\s+\d""").containsMatchIn(body),
+        !dateBody.containsMatchIn(body),
         "請檢查日期或使用分號分隔交易")
-    val chars = """[+\-0-9.*/×÷()（）\s]"""
-    val fields = Regex("^($chars+)([^+\\-0-9.*/×÷()（）\\s].*)$").matchEntire(body)
-    val suffix = Regex("^(.+?)\\s+($chars+)$").matchEntire(body)
-        ?: Regex("^(.+?[^0-9.*/×÷+\\-()（）])($chars+)$").matchEntire(body)
+    val fields = itemAmount.matchEntire(body)
+    val suffix = trailingAmount.matchEntire(body)
+        ?: trailingAmountStrict.matchEntire(body)
     val (item, raw) = when {
-        body.matches(Regex("$chars+")) -> (old?.item ?: "") to body
+        body.matches(numericBody) -> (old?.item ?: "") to body
         fields != null -> fields.groupValues[2].trim() to fields.groupValues[1].trim()
         suffix != null -> suffix.groupValues[1].trim() to suffix.groupValues[2].trim()
         else -> throw IllegalArgumentException("請輸入金額，例如 120 @餐飲 //午餐")
     }
-    checkInput(';' !in item && '；' !in item && !item.contains(Regex("""\d\s+\D""")), "請逐筆輸入")
+    checkInput(';' !in item && '；' !in item && !item.contains(mixedRun), "請逐筆輸入")
     val income = raw.startsWith('+') || (old?.income == true && !raw.startsWith('-'))
     val expression = raw.removePrefix("+").removePrefix("-")
     checkInput(!raw.startsWith("+-"), "正負號有誤")

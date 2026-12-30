@@ -45,8 +45,10 @@ fun Book.merge(other:Book,preferBackup:Boolean,restoreDeleted:Boolean=false):Boo
             noSpend=a.noSpend+b.noSpend,handled=done,waiting=pending-done)).also { it.validate() }
 }
 
+private val versionFile=Regex("[0-9]+[.]ledger")
+
 fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty()
-    .filter { it.name.matches(Regex("[0-9]+[.]ledger")) }.sortedByDescending { it.name }
+    .filter { versionFile.matches(it.name) }.sortedByDescending { it.name }
 
 @Synchronized
 fun LedgerDb.snapshot(ctx:Context,force:Boolean=false) {
