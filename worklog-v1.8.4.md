@@ -77,6 +77,15 @@
 - `CashModel.kt` `save()`：重複偵測掃描利用 `entries` 的時間排序，日期越過目標日即 `break`，從全歷史掃描縮為僅同日期筆數。
 - 此變更以 versionCode 36 / versionName 1.8.7 發布（commit `5ed4209`、tag `v1.8.7`），91 項單元測試、7 項模擬器測試通過，已驗證從 v1.8.6 原地升級（3,000 preserved、versionName=1.8.7、無崩潰）。
 
+## 發布後追加四：寫入驗證增量與每指令捷徑（同日，發布為 v1.8.8）
+
+- `Ledger.kt`：`Book.validate()` 新增 `fresh:Set<String>?` 參數（預設 null＝全量驗證，語意不變）；指定時僅對本次寫入的交易執行 UUID／時間解析與格式檢查，重複 id 索引、排程鍵、退款關聯與資產餘額等全列表不變量照常執行。
+- `Store.kt`：`applyRows` 只驗證 `after+refunds` 的 id；`changeFinance` 在 entries 未變時以空集合跳過逐筆格式檢查、僅驗證 settle 新附加的尾端交易。所有落盤路徑（`replace`、`merge`、`moveCategory`）仍為全量驗證。
+- `Integration.kt`：`remind()` 先讀取 `pinNotice` 與 `daily`，未設定任何提醒時直接返回——每筆指令不再呼叫 `areNotificationsEnabled()` binder；`pinNotice` 改讀一次共用。
+- `Shortcuts.kt`：批次記帳面板的 `datedEntry` 解析與 `frequentCategories` 掃描改用 `remember(line,book,vm.day)`／`remember(book,parsed.income)`，recomposition 不再逐筆重算。
+- `Finance.kt`：`due()` 的 waiting 鍵改以 `groupBy` 一次分組，取代每個 plan 各自 `startsWith` 掃過全部 waiting 鍵（O(P×W)→O(W)）。
+- 此變更以 versionCode 37 / versionName 1.8.8 發布（功能 commit `90fb72e`、bump commit `6f01061`、tag `v1.8.8`），91 項單元測試、7 項模擬器測試通過。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
