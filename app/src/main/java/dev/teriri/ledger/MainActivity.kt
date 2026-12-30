@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
@@ -264,7 +265,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         BasicTextField(vm.input, { vm.input=it.take(1200); vm.error="" },enabled=!vm.busy,
             modifier=Modifier.weight(1f).focusRequester(focus).padding(vertical=10.dp),singleLine=true,
             textStyle=mono,cursorBrush=SolidColor(mint),
-            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send),
+            keyboardOptions=KeyboardOptions(imeAction=ImeAction.Send,keyboardType=KeyboardType.Number),
             keyboardActions=KeyboardActions(onSend={ vm.submit() }),
             decorationBox={ inner ->
                 if(vm.input.isEmpty()) Label("金額 @分類 //備註 · help",muted,14)

@@ -35,7 +35,6 @@ fun Toolbar(vm:CashModel, book:Book) {
     }
     val suggestions=extra.ifEmpty { assist.choices }
     fun replace(text:String) { vm.input=text.take(1200); vm.error="" }
-    fun append(text:String) { replace(vm.input+text) }
     if(suggestions.isNotEmpty() || assist.hint.isNotBlank()) {
         key(prefix) {
             Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
@@ -65,16 +64,6 @@ fun Toolbar(vm:CashModel, book:Book) {
                     }
                     }
                     }
-                } else Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    val keys=if(prefix.any { it.isDigit() } || prefix.startsWith('='))
-                        listOf("+","-","×","÷","(",")","@","//",";") else listOf("Tab","+","-","@","/","~","=",";")
-                    keys.forEach { key ->
-                        Key(key,!vm.busy) {
-                            if(key=="Tab") replace((suggestions.firstOrNull()?.value ?: vm.input).trimEnd()+" ")
-                            else append(key)
-                        }
-                    }
-                    Key("Clear",!vm.busy) { replace("") }
                 }
             }
         }

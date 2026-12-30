@@ -59,6 +59,11 @@
 
 `Shortcuts.kt` 的共用 `Key` composable 放大：字級 14sp → 16sp、clickable padding 由 9×10dp 增至 12×13dp。因快捷列按鍵、輸入時的運算鍵（`+ - × ÷ ( ) @ // ;` 與 `Tab + - @ / ~ = ;`）、↑/↓ 導覽鍵與輸入建議鍵全部共用同一 `Key`，單點修改即兩類同步放大；字級仍受 `prefs.font` 設定縮放，觸控目標也更大。此變更以 versionCode 34 / versionName 1.8.5 發布（commit `687e94d`、tag `v1.8.5`），91 項單元測試、7 項模擬器測試通過，已驗證從 v1.8.4 原地升級。
 
+## 發布後追加二：移除運算子快捷列、主輸入欄預設數字鍵盤（同日）
+
+- `Shortcuts.kt`：刪除輸入非空白時快捷列變成運算子鍵（`+ - × ÷ ( ) @ // ;` 與 `Tab + - @ / ~ = ;`、Clear）的分支，一併移除未使用的 `append`；輸入時該列留空，僅保留 ↑/↓ 導覽鍵。
+- `MainActivity.kt`：主輸入欄 `BasicTextField` 的 `keyboardOptions` 加上 `keyboardType=KeyboardType.Number`，開啟鍵盤預設為數字符號鍵盤，不再跳出注音或英文鍵盤。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
