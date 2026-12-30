@@ -65,6 +65,18 @@
 - `MainActivity.kt`：主輸入欄 `BasicTextField` 的 `keyboardOptions` 加上 `keyboardType=KeyboardType.Number`，開啟鍵盤預設為數字符號鍵盤，不再跳出注音或英文鍵盤。
 - 此變更以 versionCode 35 / versionName 1.8.6 發布（commit `56b0838`、tag `v1.8.6`），91 項單元測試、7 項模擬器測試通過，已驗證從 v1.8.5 原地升級。
 
+## 發布後追加三：背景輪詢、備份驗證與熱路徑重掃描（同日，發布為 v1.8.7）
+
+- `CashModel.kt`：移除 no-op `refresh()` 與 `init` 內 15 秒輪詢迴圈（迴圈體只呼叫空的 `refresh`，換日更新已由 `scheduleCheck` 與前景 recomposition 覆蓋）；啟動的 `db.load()?.validate()` 改為 `db.load()`——所有寫入路徑（`Store.replace/modify/batch`、`Finance.due`、`Ledger` 改名合併等）均已全量驗證，冷啟動不再多跑一次 O(n) 掃描。
+- `MainActivity.kt`：移除僅呼叫空 `refresh()` 的 `onResume` 與 `LaunchedEffect(Unit)`。
+- `Integration.kt`：`remind()` 的 `createNotificationChannel` 改為每行程僅註冊一次（`@Volatile noticeChannels`），通道名稱固定為「每日提醒」／「快速記帳」（通道建立後不可變，原實現在每次通知都重傳標題）；`AndroidPanel` 儲存鈕移除 `vm.refresh()`。
+- `Panels.kt`：「匯出報表」面板的 `report()` 以 `remember(vm.book,vm.reportCommand,vm.day)` 包裹，recomposition 不再重算報表。
+- `SettingsHub.kt`：`b.assets` fold 以 `remember(b) { derivedStateOf { … } }` 包裹，資產餘額僅在帳本變動時重算。
+- `Store.kt`：`Backup.export` 拆為 `encrypt`（回傳密封字節＋推導金鑰）與 wrapper；新增 `read(bytes,key,validate)` 多載與共用 `decode()`；密碼版 `read` 增加 `validate` 參數（預設 true，原語意不變）。
+- `Vault.kt`（`createSnapshot`、`beforeRestore`）與 `DriveApi.kt`（`storeVerified`）：round-trip 驗證重用已推導的 PBKDF2 金鑰（600k 迭代）並跳過冗餘 `validate()`——`encrypt` 已驗證過，每次備份省下一次金鑰推導與一次全帳本掃描。
+- `CashModel.kt` `save()`：重複偵測掃描利用 `entries` 的時間排序，日期越過目標日即 `break`，從全歷史掃描縮為僅同日期筆數。
+- 此變更以 versionCode 36 / versionName 1.8.7 發布（commit `5ed4209`、tag `v1.8.7`），91 項單元測試、7 項模擬器測試通過，已驗證從 v1.8.6 原地升級（3,000 preserved、versionName=1.8.7、無崩潰）。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
