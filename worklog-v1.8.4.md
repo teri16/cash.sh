@@ -1,0 +1,61 @@
+# 工作紀錄：cash.sh v1.8.4 熱路徑效能優化
+
+日期：2026-12-30　提交：`fbe3e38`　版本：versionCode 33 / versionName 1.8.4
+
+## 目標
+
+消除熱路徑上的重複開銷：每次按鍵、每筆金額渲染、每次開啟加密帳本都會重新建立昂貴物件。本次不改資料模型、不改資料庫 schema，pure performance hardening。
+
+## 變更內容（16 檔，+110 / −53）
+
+### 1. Regex 全部預編譯為頂層常數
+
+每次 `Regex(...)` 呼叫都會重新編譯 pattern。熱路徑（輸入輔助每次按鍵、指令提交、報表查詢）上的正規式全數抽出為常數：
+
+- `Calculator.kt`：`parseEntry` 的 7 個模式（`calcChars`、`dateBody`、`itemAmount`、`trailingAmount`、`trailingAmountStrict`、`numericBody`、`mixedRun`）。
+- `Commands.kt`：指令解析 11 個模式（`SPACES`、`aliasName`、`daysAgo`、`weekDayWord`、`lastMonthDay`、`fullDate`、`shortDate`、`optionFlag`、`clockTime`、`dayRange`、`yearMonthSlash`）。
+- `PlanCommands.kt`：排程規則解析模式。
+- `Reports.kt`：`reportDayRange`、`reportYear` 等統計模式。
+- `CashModel.kt`：`historyJump`（`![0-9]+`）。
+
+### 2. 格式化器快取
+
+- `CashModel.kt`：`money()` 改用 `ThreadLocal.withInitial { NumberFormat.getIntegerInstance(Locale.US) }`。`NumberFormat` 非執行緒安全，且每次建立都會載入 locale 資料；現在每執行緒僅建立一次。搭配 `!!` 消除 Kotlin 2.1.20 可空警告。
+- `MainActivity.kt`：畫面標題的 `DateTimeFormatter`（`headerDayFormat`、`monthHeaderFormat`）預建為常數，不再每次 recomposition 重建。
+
+### 3. SQLCipher 原生函式庫只載入一次
+
+`Store.kt` 的 `openLedger()` 原本每次呼叫都執行 `System.loadLibrary("sqlcipher")`。新增 `@Volatile private var sqlcipherLoaded` 守衛，於既有 `@Synchronized` 區間內 double-check，確保只載入一次。
+
+## 刻意未動的部分
+
+- **Room 索引**：新增索引需 migration v3→v4 與 schema 導出，超出本次範圍。
+- **`DriveApi.storeVerified` 多重驗證**：保留完整校驗，不冒取一致性風險。
+- **`Integration.remind()` 全表掃描**：規模尚小，重寫成本大於收益。
+
+## 驗證結果
+
+| 項目 | 結果 |
+|---|---|
+| 建置 | `assembleDebug` / `assembleRelease` 零警告 |
+| 單元測試 | `testDebugUnitTest` 16 檔 91 項全過 |
+| 模擬器測試 | 7/7 全過（0 skipped、0 failed） |
+| 原地升級 | 1.8.3 建帳本（資產 3,000 / 預算 2,000 / 提醒 500）→ `-r` 覆蓋 1.8.4 →「3,000 preserved」、versionName 1.8.4、無崩潰 |
+| 附件完整性 | 遠端 APK 下載回驗，SHA256 與 `SHA256SUMS` 一致：`7af49c8a…cca63197` |
+
+## 過程中排除的兩個問題
+
+1. **`encryptedLifecycle` 失敗**：確認排程時 app 會請求 `POST_NOTIFICATIONS`（`Panels.kt`，v1.2.0 既有行為）。全新安裝的模擬器缺少該權限時，系統權限對話框蓋住 Activity，ComposeTestRule 報「No compose hierarchies found」。解法：測試前 `pm grant dev.teriri.ledger.debug android.permission.POST_NOTIFICATIONS`，之後完整套件 7/7 通過。屬測試環境問題，非 v1.8.4 回歸。
+2. **升級腳本座標解析**：PowerShell 解析 uiautomator bounds `[x1,y1][x2,y2]` 時 `-split` / `-replace` 對 `][` 不可靠，改用 `[regex]::Matches($s,'\d+')` 抽取 4 個數字。
+
+## 發布流程
+
+1. 版本號：`app/build.gradle.kts` → `versionCode = 33`、`versionName = "1.8.4"`。
+2. 提交：`fbe3e38`「Precompile regex patterns and cache formatters in hot paths in v1.8.4」，git tag `v1.8.4`，推送至 `origin/main`（remote 歷史曾被改寫，已 rebase 後 fast-forward）。
+3. 簽名 Release APK：`assembleRelease`（env `CASH_KEYSTORE` 等），產物與 `SHA256SUMS`、`release-notes.md` 存於 `$HOME\cash-sh-tools\release-v1.8.4\`。
+4. GitHub Release：<https://github.com/teri16/cash.sh/releases/tag/v1.8.4>，標題「cash.sh v1.8.4｜熱路徑效能優化」，附件 `cash.sh-1.8.4.apk` + `SHA256SUMS`。notes 本體確認 UTF-8 正確。
+
+## 已知限制
+
+- 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
+- 未量測優化前後的基準數據；本輪以「消除可確定的重複開銷」為主，若後續需要可加 macrobenchmark。
