@@ -111,8 +111,8 @@ fun CommandPanel(vm:CashModel) {
                 } else {
                     Label(rows[i].exceptionOrNull()?.message ?: "請檢查輸入",coral,13)
                     val book=vm.book!!
-                    val parsed=runCatching { datedEntry(expand(line.trim(),book.aliases),book,vm.day) }.getOrNull()
-                    if(parsed!=null) Chips(book.frequentCategories(parsed.income)) { category ->
+                    val parsed=remember(line,book,vm.day) { runCatching { datedEntry(expand(line.trim(),book.aliases),book,vm.day) }.getOrNull() }
+                    if(parsed!=null) Chips(remember(book,parsed.income) { book.frequentCategories(parsed.income) }) { category ->
                         val suffix=if("//" in line) " //"+line.substringAfter("//") else ""
                         vm.batchLines=vm.batchLines.toMutableList().apply {
                             set(i,line.substringBefore("//").substringBefore('@').trim()+" @"+category+suffix)

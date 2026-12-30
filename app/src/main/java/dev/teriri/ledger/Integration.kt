@@ -87,12 +87,15 @@ fun Finance.reminderAt(day:LocalDate,time:LocalTime):LocalDateTime =
 fun Context.remind(book:Book) {
     val manager=getSystemService(NotificationManager::class.java)
     val settings=privacy
-    if(!settings.getBoolean("pinNotice",false)) manager.cancel(5)
+    val pinNotice=settings.getBoolean("pinNotice",false)
+    val time=settings.getString("daily","").orEmpty()
+    if(!pinNotice) manager.cancel(5)
+    // 未設定任何提醒時直接返回，避免每筆指令都查詢通知狀態。
+    if(!pinNotice && time.isBlank()) return
     if(!manager.areNotificationsEnabled()) return
     val now=LocalDateTime.now()
     val ledgerDay=book.finance.today(now)
     val day=ledgerDay.toString()
-    val time=settings.getString("daily","").orEmpty()
     val due=time.isNotBlank() && now>=book.finance.reminderAt(ledgerDay,LocalTime.parse(time)) && settings.getString("sent","")!=day &&
         day !in book.finance.noSpend && (settings.getBoolean("always",false) || book.entries.none { it.date==day && !it.recurring })
     fun post(id:Int,title:String,pin:Boolean) {
@@ -108,7 +111,7 @@ fun Context.remind(book:Book) {
         runCatching { manager.notify(id,notice) }.onSuccess { if(!pin) settings.edit { putString("sent",day) } }
     }
     if(due) post(4,"今天記帳了嗎？",false)
-    if(settings.getBoolean("pinNotice",false)) post(5,"快速記帳",true)
+    if(pinNotice) post(5,"快速記帳",true)
 }
 
 @Composable

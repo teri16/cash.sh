@@ -108,11 +108,13 @@ fun Book.budget(day:LocalDate):Long? {
     return if(key==null) settings.budget else finance.budgets[key]
 }
 
-fun Book.due(from:LocalDate,through:LocalDate):List<Due> = finance.plans.filterNot { it.cancelled }.flatMap { plan ->
-    val pending=finance.waiting.keys.asSequence().filter { it.startsWith(plan.id+"@") }
-        .map { LocalDate.parse(it.substringAfter('@')) }.filter { it in from..through }
-    (plan.dates(from,through)+pending).distinct().map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
-}.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
+fun Book.due(from:LocalDate,through:LocalDate):List<Due> {
+    val pending=finance.waiting.keys.groupBy { it.substringBefore('@') }
+    return finance.plans.filterNot { it.cancelled }.flatMap { plan ->
+        val waits=pending[plan.id].orEmpty().asSequence().map { LocalDate.parse(it.substringAfter('@')) }.filter { it in from..through }
+        (plan.dates(from,through)+waits).distinct().map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
+    }.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
+}
 
 fun Book.reserved(day:LocalDate)=reservedByCategory(day).values.sum()
 

@@ -48,7 +48,8 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
                 val rules: Map<String,String> = emptyMap(), val toolbar:List<String> = emptyList(), val finance:Finance=Finance()) {
     val assets get() = entries.fold(finance.corrections.fold(settings.opening) { sum, a -> Math.addExact(sum,a.delta) }) { sum, e -> Math.addExact(sum, e.delta) }
 
-    fun validate() {
+    // fresh 只驗證本次寫入的交易；null 為全量驗證。已落盤的交易在寫入時已驗證過。
+    fun validate(fresh:Set<String>?=null) {
         val s = settings
         checkInput(version == 1 && s.slot == 1 && s.currency == "TWD" &&
             s.opening in 0..MAX_AMOUNT && s.limit in 1..MAX_AMOUNT &&
@@ -61,6 +62,7 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         val indexed=HashMap<String,Entry>(entries.size)
         for (e in entries) {
             checkInput(indexed.put(e.id,e)==null,"帳目重複")
+            if(fresh!=null && e.id !in fresh) continue
             UUID.fromString(e.id)
             LocalDateTime.parse(e.time)
             LocalDate.parse(e.date)

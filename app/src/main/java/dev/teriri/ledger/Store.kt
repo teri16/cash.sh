@@ -168,7 +168,9 @@ abstract class LedgerDb: RoomDatabase() {
         val current=requireNotNull(load())
         val updated=transform(current)
         if(updated!=current) {
-            updated.validate()
+            val fresh=if(updated.entries===current.entries) emptySet()
+                else updated.entries.drop(current.entries.size).mapTo(hashSetOf()) { it.id }
+            updated.validate(fresh)
             if(updated.entries!==current.entries) {
                 check(updated.entries.size>=current.entries.size &&
                     updated.entries.subList(0,current.entries.size)==current.entries)
@@ -218,7 +220,7 @@ abstract class LedgerDb: RoomDatabase() {
             dao.write(TerminalRecord("finance",Json.encodeToString(finance)))
             updated.copy(finance=finance)
         }
-        result.validate()
+        result.validate((after+refunds).mapTo(hashSetOf()) { it.id })
         return result
     }
 
