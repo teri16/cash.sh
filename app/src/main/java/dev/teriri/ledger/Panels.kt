@@ -105,7 +105,10 @@ fun Panels(vm:CashModel) {
                     "自動備份" -> VaultPanel(vm)
                     "系統設定" -> PreferencesPanel(vm)
                     "匯出報表" -> {
-                        Label(vm.reportCommand+" · "+vm.book!!.report(vm.reportCommand,vm.day).rows.size+" 筆明細")
+                        val report=remember(vm.book,vm.reportCommand,vm.day) {
+                            requireNotNull(vm.book).report(vm.reportCommand,vm.day)
+                        }
+                        Label(vm.reportCommand+" · "+report.rows.size+" 筆明細")
                         Label("報表包含未加密的分類、金額及備註。請選擇可信任的儲存位置。",coral,14)
                         Row { listOf("csv","xlsx","txt").forEach { f ->
                             TextButton(onClick={vm.reportFormat=f}) { Text(f.uppercase()) }

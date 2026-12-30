@@ -44,6 +44,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     val theme=themes.entries.firstOrNull { it.value==p.palette }?.key ?: "自訂"
     val lock=when(store.getString("mode","off")) { "pin" -> "PIN"; "device" -> "裝置驗證"; else -> "未鎖定" }
     val daily=store.getString("daily","").orEmpty().ifBlank { "關閉" }
+    val assets by remember(b) { derivedStateOf { b.assets.money() } }
     val links=listOf(
         SettingLink("介面與操作","外觀與字體","$theme · ${p.font} sp · 週${"一二三四五六日"[p.week-1]}起算","config","系統設定"),
         SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷備註 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
@@ -53,7 +54,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("帳本與預算","單筆支出提醒",b.settings.limit.money(),"limit","單筆支出提醒"),
         SettingLink("帳本與預算","帳務換日時間",f.cutoff,"cutoff","帳務換日時間"),
         SettingLink("帳本與預算","投資與負債","手動更新市值、未償餘額與淨資產","asset","投資與負債"),
-        SettingLink("帳本與預算","資產校正","帳本餘額 "+b.assets.money(),"asset set","資產校正"),
+        SettingLink("帳本與預算","資產校正","帳本餘額 "+assets,"asset set","資產校正"),
         SettingLink("帳本與預算","定期與預定收支","${f.plans.count { !it.cancelled }} 個項目","sub","定期與預定收支"),
         SettingLink("分類與指令","收支分類","新增、改名或合併分類","cat","收支分類"),
         SettingLink("分類與指令","常用分類與備註","排序、顏色、釘選與隱藏","pin","常用分類與備註"),

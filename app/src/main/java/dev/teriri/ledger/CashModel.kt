@@ -72,7 +72,6 @@ class CashModel(app: Application): AndroidViewModel(app) {
         db.journal().save(requireNotNull(db.journal().settings()).copy(limit=amount))
         "✓ 已更新支出門檻"
     }
-    fun refresh() { if(ready && !busy && panel.isBlank()) run { null } }
     var filter by mutableStateOf("ls")
     var history by mutableStateOf(listOf<String>())
     private var cursor = -1
@@ -118,13 +117,7 @@ class CashModel(app: Application): AndroidViewModel(app) {
             }
         }
         scheduleCheck(app)
-        run("無法開啟加密帳本，請勿清除應用程式資料") { db.load()?.validate(); null }
-        viewModelScope.launch {
-            while (true) {
-                delay(15000)
-                if(day!=book?.finance?.today() && book!=null) refresh()
-            }
-        }
+        run("無法開啟加密帳本，請勿清除應用程式資料") { db.load(); null }
     }
 
     private fun run(failure: String = "操作失敗，請重試", action: () -> String?) {
@@ -217,7 +210,16 @@ class CashModel(app: Application): AndroidViewModel(app) {
     }
 
     fun save(e: Entry, confirmed: Boolean = false) {
-        val match=if(!confirmed && old==null) book?.entries?.asReversed()?.firstOrNull(e::resembles) else null
+        var match: Entry? = null
+        if (!confirmed && old == null) {
+            val entries = book?.entries.orEmpty()
+            // Entries are time-sorted; once the date passes the target no earlier row can resemble it.
+            for (i in entries.indices.reversed()) {
+                val other = entries[i]
+                if (other.date < e.date) break
+                if (e.resembles(other)) { match = other; break }
+            }
+        }
         if(match!=null) {
             val warning=if(!e.income && e.amount>book!!.settings.limit) "\n另已超過單筆支出門檻" else ""
             ask("可能重複記帳",e.date+"  "+e.line()+"\n帳本已有 ${match.time.substring(11,16)} 的相同交易（兩分鐘內），仍要新增嗎？"+warning) { save(e,true) }

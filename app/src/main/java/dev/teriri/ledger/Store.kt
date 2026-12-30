@@ -349,24 +349,41 @@ object Backup {
         else if(password==null) Json.decodeFromString<Book>(bytes.decodeToString(throwOnInvalidSequence=true)).also { it.validate() }
         else read(bytes,password)
 
-    fun export(book: Book, password: String): ByteArray {
+    fun export(book: Book, password: String): ByteArray = encrypt(book,password).first
+
+    // Returns the sealed bytes together with the derived key so verification reads can reuse it.
+    internal fun encrypt(book: Book, password: String): Pair<ByteArray, SecretKey> {
         book.validate()
         val salt = random(16)
+        val k = key(password, salt)
         // Keep CASH01 whenever it fits. Only oversized ledgers need the compressed format.
         val limit=BACKUP_LIMIT-50
         val plain=try { encode(book,false,limit) } catch(_:BackupTooLarge) { null }
         val payload=plain ?: encode(book,true,limit)
-        return (if(plain==null) packed else magic) + salt + seal(key(password, salt),payload)
+        return ((if(plain==null) packed else magic) + salt + seal(k,payload)) to k
     }
-    fun read(bytes: ByteArray, password: String): Book {
+
+    fun read(bytes: ByteArray, password: String, validate: Boolean = true): Book {
         if(bytes.size>BACKUP_LIMIT) throw BackupTooLarge()
         require(bytes.size>50)
         val header=bytes.copyOfRange(0,6)
         val compressed=header.contentEquals(packed)
         require(compressed || header.contentEquals(magic))
-        val json = open(key(password, bytes.copyOfRange(6,22)), bytes.copyOfRange(22, bytes.size))
-        val input=json.inputStream()
-        if(!compressed) return Json.decodeFromStream<Book>(input).also { it.validate() }
+        return decode(open(key(password, bytes.copyOfRange(6,22)), bytes.copyOfRange(22, bytes.size)), compressed, validate)
+    }
+
+    internal fun read(bytes: ByteArray, k: SecretKey, validate: Boolean): Book {
+        if(bytes.size>BACKUP_LIMIT) throw BackupTooLarge()
+        require(bytes.size>50)
+        val header=bytes.copyOfRange(0,6)
+        val compressed=header.contentEquals(packed)
+        require(compressed || header.contentEquals(magic))
+        return decode(open(k, bytes.copyOfRange(22, bytes.size)), compressed, validate)
+    }
+
+    private fun decode(plain: ByteArray, compressed: Boolean, validate: Boolean): Book {
+        val input=plain.inputStream()
+        if(!compressed) return Json.decodeFromStream<Book>(input).also { if(validate) it.validate() }
         return java.util.zip.GZIPInputStream(input).use { gzip ->
             val limited=object:java.io.FilterInputStream(gzip) {
                 var left=2*BACKUP_LIMIT
@@ -377,7 +394,7 @@ object Backup {
                     return n
                 }
             }
-            Json.decodeFromStream<Book>(limited).also { it.validate() }
+            Json.decodeFromStream<Book>(limited).also { if(validate) it.validate() }
         }
     }
 }

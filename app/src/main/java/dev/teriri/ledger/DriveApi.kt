@@ -33,7 +33,7 @@ internal fun CloudStore.restoreVerified(file:CloudFile,password:String):Book {
 internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String,keep:Int?,active:()->Boolean={true}):Boolean {
     require(password.length>=8 && (keep==null || keep in 1..50))
     if(accountId.isBlank() || account().first!=accountId) throw Reconnect()
-    val bytes=Backup.export(book,password)
+    val (bytes,k)=Backup.encrypt(book,password)
     require(bytes.size<=DRIVE_LIMIT)
     val ledger=book.settings.ledgerId
     check(active())
@@ -42,7 +42,7 @@ internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String
     if(keep==null) return true
     if(!active()) return false
     // Only rotate old versions after verifying that the uploaded bytes restore the same ledger.
-    if(Backup.read(bytes,password)!=book) throw DriveVerificationFailed()
+    if(Backup.read(bytes,k,false)!=book) throw DriveVerificationFailed()
     val old=runCatching {
         val files=versions().filter { it.auto && it.owner==ledger }.distinctBy { it.id }
         val verified=files.singleOrNull { it.id==id } ?: return false

@@ -18,6 +18,9 @@ fun Context.route(key:String)=Intent(this,MainActivity::class.java).setAction("c
 
 internal val clockInput = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 
+// Notification channels are immutable once created; register both once per process.
+@Volatile private var noticeChannels=false
+
 fun Context.installActions() {
     val shortcuts=getSystemService(ShortcutManager::class.java)
     val actions=linkedMapOf("quick" to "快速記帳","today" to "今日明細","month" to "本月統計","sub" to "定期扣款")
@@ -94,7 +97,11 @@ fun Context.remind(book:Book) {
         day !in book.finance.noSpend && (settings.getBoolean("always",false) || book.entries.none { it.date==day && !it.recurring })
     fun post(id:Int,title:String,pin:Boolean) {
         val channel=if(pin) "quick" else "daily"
-        manager.createNotificationChannel(NotificationChannel(channel,title,if(pin) NotificationManager.IMPORTANCE_LOW else NotificationManager.IMPORTANCE_DEFAULT))
+        if(!noticeChannels) {
+            manager.createNotificationChannel(NotificationChannel("daily","每日提醒",NotificationManager.IMPORTANCE_DEFAULT))
+            manager.createNotificationChannel(NotificationChannel("quick","快速記帳",NotificationManager.IMPORTANCE_LOW))
+            noticeChannels=true
+        }
         val notice=Notification.Builder(this,channel).setContentTitle("cash.sh · $title")
             .setSmallIcon(android.R.drawable.ic_popup_reminder).setContentIntent(shortcutIntent("quick"))
             .setOnlyAlertOnce(true).setOngoing(pin).setAutoCancel(!pin).build()
@@ -127,6 +134,5 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
         scheduleDaily(ctx)
         vm.panel=""
         if(time.isNotBlank() || pin) permission()
-        vm.refresh()
     }) { Text("Save") }
 }

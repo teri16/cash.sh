@@ -51,10 +51,6 @@ class MainActivity : ComponentActivity() {
             privacy.getString("mode","off")!="off") locked=true
         stopped=0L
     }
-    override fun onResume() {
-        super.onResume()
-        if(!locked) model.refresh()
-    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -66,7 +62,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             Theme(if(locked) Prefs() else model.book?.finance?.prefs ?: Prefs()) {
                 if(locked) Unlock(this@MainActivity) else CompositionLocalProvider(LocalHost provides this@MainActivity) {
-                    LaunchedEffect(Unit) { model.refresh() }
                     CashScreen(model)
                     LaunchedEffect(launch,model.book,model.busy,model.panel) {
                         if(model.book!=null && !model.busy && model.panel.isEmpty()) {

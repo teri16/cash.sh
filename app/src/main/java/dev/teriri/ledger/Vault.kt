@@ -79,7 +79,7 @@ private fun LedgerDb.createSnapshot(ctx:Context,now:Long,password:String,ledger:
         check(dao.read("vaultPassword")==password && dao.settings()?.ledgerId==ledger)
         requireNotNull(load())
     }
-    val data=Backup.export(book,password)
+    val (data,k)=Backup.encrypt(book,password)
     require(data.size<=BACKUP_LIMIT)
     val file=AtomicFile(ctx.noBackupFilesDir.resolve("versions/$now.ledger"))
     val stream=file.startWrite()
@@ -88,7 +88,7 @@ private fun LedgerDb.createSnapshot(ctx:Context,now:Long,password:String,ledger:
         file.finishWrite(stream)
     } catch(e:Exception) { file.failWrite(stream); throw e }
     try {
-        check(Backup.read(file.openRead().use { it.bounded(BACKUP_LIMIT) },password)==book)
+        check(Backup.read(file.openRead().use { it.bounded(BACKUP_LIMIT) },k,false)==book)
     } catch(e:Exception) {
         file.delete()
         throw e
@@ -224,7 +224,7 @@ private fun mirror(ctx:Context,data:ByteArray,now:Long,keep:Int) {
 
 fun Context.beforeRestore(book:Book,password:String) {
     require(password.length>=8)
-    val bytes=Backup.export(book,password)
+    val (bytes,k)=Backup.encrypt(book,password)
     require(bytes.size<=BACKUP_LIMIT)
     val file=AtomicFile(noBackupFilesDir.resolve("before-restore.ledger"))
     val stream=file.startWrite()
@@ -232,7 +232,7 @@ fun Context.beforeRestore(book:Book,password:String) {
         stream.write(bytes)
         file.finishWrite(stream)
     } catch(e:Exception) { file.failWrite(stream); throw e }
-    check(Backup.read(file.openRead().use { it.bounded(BACKUP_LIMIT) },password)==book)
+    check(Backup.read(file.openRead().use { it.bounded(BACKUP_LIMIT) },k,false)==book)
 }
 
 internal fun java.io.InputStream.matchesBackup(expected:ByteArray):Boolean {
