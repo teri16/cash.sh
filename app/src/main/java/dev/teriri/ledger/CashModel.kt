@@ -10,6 +10,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.DateTimeException
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -214,10 +215,11 @@ class CashModel(app: Application): AndroidViewModel(app) {
         if (!confirmed && old == null) {
             val entries = book?.entries.orEmpty()
             // Entries are time-sorted; once the date passes the target no earlier row can resemble it.
+            val eTime = LocalDateTime.parse(e.time)
             for (i in entries.indices.reversed()) {
                 val other = entries[i]
                 if (other.date < e.date) break
-                if (e.resembles(other)) { match = other; break }
+                if (resembles(e,eTime,other,LocalDateTime.parse(other.time))) { match = other; break }
             }
         }
         if(match!=null) {

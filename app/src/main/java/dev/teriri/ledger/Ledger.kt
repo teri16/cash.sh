@@ -212,26 +212,37 @@ internal fun duplicateSources(existing:List<Entry>,rows:List<Entry?>):Map<Int,St
     val pending=rows.indices.filter { rows[it]!=null && rows[it]?.refundOf==null }
         .groupBy { rows[it]!!.date }
     if(pending.isEmpty()) return matches
+    // 時間字串每筆只解析一次；resembles() 直接比较已解析的 LocalTime，避免逐對比較重複 parse。
+    val times=rows.map { it?.let { row -> LocalDateTime.parse(row.time) } }
     for(previous in existing.asReversed()) {
         val indices=pending[previous.date] ?: continue
+        val previousTime=LocalDateTime.parse(previous.time)
         for(i in indices) {
-            if(i !in matches && rows[i]!!.resembles(previous))
+            val row=rows[i]!!
+            if(i !in matches && resembles(previous,previousTime,row,times[i]!!))
                 matches[i]="帳本已有 "+previous.date+" "+previous.time.substring(11,16)
         }
     }
     rows.forEachIndexed { i,row ->
         if(row!=null && i !in matches) {
-            val earlier=(0 until i).firstOrNull { j -> rows[j]?.let(row::resembles)==true }
+            val earlier=(0 until i).firstOrNull { j ->
+                val other=rows[j] ?: return@firstOrNull false
+                resembles(row,times[i]!!,other,times[j]!!)
+            }
             if(earlier!=null) matches[i]="與本批第 ${earlier+1} 筆相同"
         }
     }
     return matches
 }
 
-fun Entry.resembles(other:Entry):Boolean {
-    if(id==other.id || date!=other.date || amount!=other.amount || income!=other.income ||
-        category!=other.category || refundOf!=null || other.refundOf!=null || memo!=other.memo) return false
-    return java.time.Duration.between(LocalDateTime.parse(time),LocalDateTime.parse(other.time)).abs()<=duplicateWindow
+fun Entry.resembles(other:Entry):Boolean =
+    resembles(this,LocalDateTime.parse(time),other,LocalDateTime.parse(other.time))
+
+// 檢查條件對稱；熱路徑呼叫端自帶已解析的時間戳，免去每次比較各 parse 一次。
+internal fun resembles(a:Entry,aTime:LocalDateTime,b:Entry,bTime:LocalDateTime):Boolean {
+    if(a.id==b.id || a.date!=b.date || a.amount!=b.amount || a.income!=b.income ||
+        a.category!=b.category || a.refundOf!=null || b.refundOf!=null || a.memo!=b.memo) return false
+    return java.time.Duration.between(aTime,bTime).abs()<=duplicateWindow
 }
 
 fun Long.expenseText()=if(this<0) "+"+(-this).money() else "−"+money()
