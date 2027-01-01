@@ -17,8 +17,9 @@ fun RecurringOverview(vm:CashModel,b:Book) {
         val upcoming=open.groupBy { it.rule.id }.values.map { list ->
             val d=list.first()
             val status=if(d.date<=vm.day) "待處理" else "預定"
+            val due=list.count { it.date<=vm.day }
             status+" "+d.date.toString().takeLast(5)+" "+d.rule.text()+
-                (if(list.count { it.date<=vm.day }>1) " 等${list.count { it.date<=vm.day }}期" else "")
+                (if(due>1) " 等${due}期" else "")
         }
         val paid=b.entries.filter { it.recurring && !it.income && it.date.startsWith(month) }
             .sortedByDescending { it.date }.map { "已扣 "+it.date.takeLast(5)+" "+it.memo.ifBlank { it.category }+" −"+it.amount.money() }
@@ -53,9 +54,10 @@ fun SchedulePanel(vm:CashModel,b:Book) {
             .filter { !it.rule.income && it.rule.unit!="once" }
         val fixed=pending.sumOf { it.rule.amount ?: 0L }
         val unknown=pending.count { it.rule.amount==null }
+        val reserved=b.reserved(vm.day)
         "本月已扣 "+paid.money()+" · 待扣 "+fixed.money()+
             (if(unknown>0) " · 浮動 $unknown 筆" else "")+
-            (if(b.reserved(vm.day)>fixed) "\n前期未結清 "+(b.reserved(vm.day)-fixed).money() else "")
+            (if(reserved>fixed) "\n前期未結清 "+(reserved-fixed).money() else "")
     }
     Label(totals,mint,14)
     Button(onClick={ selected=null; editing=true }) { Text("Add") }

@@ -126,8 +126,13 @@ abstract class LedgerDb: RoomDatabase() {
         }
         val modified=(removed+added).mapTo(hashSetOf()) { it.id }
         val rows=current.filterNotTo(ArrayList(current.size+added.size)) { it.id in modified }
-        rows.addAll(added)
-        rows.sortWith(order)
+        // 過濾後的清單仍有序；新增的少數幾筆以二分插入取代全表重新排序。
+        // order 以 (time,id) 比較且 id 唯一，不存在相等元素，插入點必定 negative。
+        for(entry in added) {
+            val index=rows.binarySearch(entry,order)
+            check(index<0)
+            rows.add(-index-1,entry)
+        }
         rememberRows(rows,newRevision())
     }
 
@@ -206,11 +211,16 @@ abstract class LedgerDb: RoomDatabase() {
 
     private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>,newOnly:Boolean=false):Book {
         // Editing an expense also moves its credits, including when undoing the edit.
-        val changes=after.filter { !it.income && before.any { old -> old.id==it.id && old.category!=it.category } }
-            .associate { it.id to it.category }
+        // before 只建一次索引；分類變更與退款搬移兩個掃描都是线性成本。
+        val beforeById=before.associateBy { it.id }
+        val changes=linkedMapOf<String,String>()
+        for(row in after) if(!row.income) {
+            val old=beforeById[row.id]
+            if(old!=null && old.category!=row.category) changes[row.id]=row.category
+        }
         val refunds=if(changes.isEmpty()) emptyList() else orderedRows().mapNotNull { row ->
-            val category=changes[row.refundOf] ?: return@mapNotNull null
-            if(before.any { it.id==row.id }) null else row.copy(category=category)
+            val category=row.refundOf?.let { changes[it] } ?: return@mapNotNull null
+            if(row.id in beforeById) null else row.copy(category=category)
         }
         writeRows(before,after+refunds,newOnly)
         val updated=requireNotNull(load())

@@ -120,13 +120,24 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             }
         }
         "asset" -> {
-            val start=settings.opening+entries.filter { it.date<span.start.toString() }.sumOf(Entry::delta)+
-                finance.corrections.filter { it.date<span.start.toString() }.sumOf { it.delta }
-            val changes=finance.corrections.filter { it.date>=span.start.toString() && it.date<=span.end.toString() }.sumOf { it.delta }
+            // 帳本與校正各掃一遍：依時間排序，單遍即可分出期初與區間內增減。
+            val first=span.start.toString()
+            val last=span.end.toString()
+            var opening=settings.opening
+            var periodDelta=0L
+            for(row in entries) when {
+                row.date<first -> opening+=row.delta
+                row.date<=last -> periodDelta+=row.delta
+            }
+            var changes=0L
+            for(c in finance.corrections) when {
+                c.date<first -> opening+=c.delta
+                c.date<=last -> changes+=c.delta
+            }
             if(subset.size!=entries.size) lines.add("資產依全帳本計算")
-            line("期初資產",start)
+            line("期初資產",opening)
             line("資產校正",changes)
-            val closing=start+changes+entries.filter(span::includes).sumOf(Entry::delta)
+            val closing=opening+changes+periodDelta
             line("期末資產",closing)
             if(finance.valuations.isNotEmpty()) {
                 val holdings=finance.portfolio(span.end.toString())

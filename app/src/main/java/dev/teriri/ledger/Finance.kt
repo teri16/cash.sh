@@ -15,35 +15,38 @@ data class Schedule(
     val id:String=UUID.randomUUID().toString(), val paused:Boolean=false,
     val resumeOn:String?=null, val cancelled:Boolean=false
 ) {
+    // 日期字串每实例只解析一次；validate() 與 dates() 共用同一份結果。
+    val startDay by lazy { LocalDate.parse(start) }
+    val endDay by lazy { end?.let { LocalDate.parse(it) } }
+    val resumeDay by lazy { resumeOn?.let { LocalDate.parse(it) } }
     fun validate() {
         UUID.fromString(id)
         checkInput(unit in listOf("once","day","week","month","year") && step in 1..365 &&
             anchor in 0..31 && lead in 0..365 && item.isNotBlank() && item.length<=64 &&
             category.isNotBlank() && category.length<=32 && note.length<=256 &&
             (amount==null || amount in 1..MAX_AMOUNT),"排程資料有誤")
-        val first=LocalDate.parse(start)
-        checkInput(end==null || LocalDate.parse(end)>=first,"結束日不得早於開始日")
-        resumeOn?.let { LocalDate.parse(it) }
+        val e=endDay
+        checkInput(e==null || e>=startDay,"結束日不得早於開始日")
+        resumeDay
     }
 
     fun dates(from:LocalDate, through:LocalDate):Sequence<LocalDate> = sequence {
         if(paused || cancelled) return@sequence
-        val first=LocalDate.parse(start)
-        val min=maxOf(from,first,resumeOn?.let { LocalDate.parse(it) } ?: first)
-        val last=minOf(through,end?.let { LocalDate.parse(it) } ?: through)
+        val min=maxOf(from,startDay,resumeDay ?: startDay)
+        val last=minOf(through,endDay ?: through)
         if(last<min) return@sequence
-        if(unit=="once") { if(first in min..last) yield(first); return@sequence }
+        if(unit=="once") { if(startDay in min..last) yield(startDay); return@sequence }
         val interval=when(unit) {
             "day" -> java.time.temporal.ChronoUnit.DAYS
             "week" -> java.time.temporal.ChronoUnit.WEEKS
             "month" -> java.time.temporal.ChronoUnit.MONTHS
             else -> java.time.temporal.ChronoUnit.YEARS
         }
-        var offset=(interval.between(first,min)/step).coerceAtLeast(0)*step
+        var offset=(interval.between(startDay,min)/step).coerceAtLeast(0)*step
         while(true) {
-            val base=first.plus(offset,interval)
+            val base=startDay.plus(offset,interval)
             val due=if(unit=="month"||unit=="year") base.withDayOfMonth(
-                (anchor.takeIf { it>0 } ?: first.dayOfMonth).coerceAtMost(base.lengthOfMonth())) else base
+                (anchor.takeIf { it>0 } ?: startDay.dayOfMonth).coerceAtMost(base.lengthOfMonth())) else base
             if(due>last) break
             if(due>=min) yield(due)
             offset+=step
@@ -134,7 +137,7 @@ internal fun Book.reservedByCategory(day:LocalDate):Map<String,Long> {
 }
 
 fun Book.outstanding(today:LocalDate):List<Due> {
-    val oldest=finance.plans.minOfOrNull { LocalDate.parse(it.start) } ?: return emptyList()
+    val oldest=finance.plans.minOfOrNull { it.startDay } ?: return emptyList()
     val upcoming=finance.plans.mapNotNull { p ->
         p.dates(today.plusDays(1),LocalDate.of(9999,12,31)).map { Due(p,it) }.firstOrNull { it.key !in finance.handled }
     }
@@ -191,7 +194,7 @@ fun Book.settle(day:LocalDate):Posting {
     val pending=mutableListOf<Due>()
     val waiting=finance.waiting.toMutableMap()
     val handled=finance.handled.toMutableSet()
-    val start=finance.plans.minOfOrNull { LocalDate.parse(it.start) } ?: day
+    val start=finance.plans.minOfOrNull { it.startDay } ?: day
     for(due in due(start,day)) {
         val rule=due.rule
         if(due.key in waiting) continue
@@ -254,11 +257,11 @@ fun Book.alerts(day:LocalDate):Pair<Book,List<String>> {
                 messages[id]="! "+label+"預算已達 $t% · 餘額 "+(limit-used).money()
         }
     }
-    if(max!=null) warn("","",max,summary(day).expense+reserved(day))
-    if(finance.categoryCaps.isNotEmpty()) {
-        val used=budgetView(day).used
-        finance.categoryCaps.forEach { (name,cap) -> warn("cat/$name/$cap/",name,cap,used[name] ?: 0L) }
-    }
+    // summary() 與 reserved() 合併為 budgetView() 單遍：spent+reserved 即 summary.expense+reserved。
+    val view=budgetView(day)
+    if(max!=null) warn("","",max,view.spent+view.reserved)
+    if(finance.categoryCaps.isNotEmpty())
+        finance.categoryCaps.forEach { (name,cap) -> warn("cat/$name/$cap/",name,cap,view.used[name] ?: 0L) }
     if(messages.isEmpty()) return this to emptyList()
     val updated=copy(finance=finance.copy(warned=currentWarnings+messages.keys))
     return updated to messages.values.toList()

@@ -130,12 +130,22 @@ fun Book.suggest(item: String, income: Boolean): String {
         ?: known.entries.firstOrNull { it.value in options && item.contains(it.key) }?.value.orEmpty()
 }
 
-fun Book.categories(income:Boolean):List<String> {
-    val base=if(income) finance.prefs.incomeOptions else finance.prefs.categories
-    return (base+entries.filter { it.income==income && it.refundOf==null }.map { it.category }+
+// 單遍共用：出現順序的分類清單＋每類計數，categories() 與 frequentCategories() 共享。
+internal fun Book.categoryCounts(income:Boolean):Pair<List<String>,Map<String,Int>> {
+    val counts=hashMapOf<String,Int>()
+    val seen=linkedSetOf<String>()
+    for(row in entries) if(row.income==income && row.refundOf==null) {
+        counts[row.category]=counts.getOrDefault(row.category,0)+1
+        seen.add(row.category)
+    }
+    val prefix=if(income) "+" else "-"
+    val all=((if(income) finance.prefs.incomeOptions else finance.prefs.categories)+seen+
         finance.plans.filter { it.income==income }.map { it.category }+
-        rules.filterKeys { it.startsWith(if(income) "+" else "-") }.values).distinct()
+        rules.filterKeys { it.startsWith(prefix) }.values).distinct()
+    return all to counts
 }
+
+fun Book.categories(income:Boolean):List<String> = categoryCounts(income).first
 
 fun Book.moveCategory(income:Boolean,from:String,to:String):Book {
     val options=categories(income)
@@ -177,10 +187,10 @@ val Entry.memo:String get()=when {
 fun Entry.asCategoryEntry()=copy(item="",note=memo)
 
 fun Book.frequentCategories(income:Boolean):List<String> {
-    val counts=entries.filter { it.income==income && it.refundOf==null }.groupingBy { it.category }.eachCount()
+    val (all,counts)=categoryCounts(income)
     val prefix=if(income) "+" else "-"
     val order=finance.prefs.categoryOrder.withIndex().associate { it.value to it.index }
-    return categories(income).sortedWith(compareBy<String> { order[prefix+it] ?: Int.MAX_VALUE }
+    return all.sortedWith(compareBy<String> { order[prefix+it] ?: Int.MAX_VALUE }
         .thenByDescending { counts[it] ?: 0 })
 }
 

@@ -11,7 +11,7 @@ internal fun savingsRate(income:Long,expense:Long):String =
         .divide(BigDecimal.valueOf(income),1,RoundingMode.HALF_UP).toPlainString()+"%"
 
 internal data class BudgetView(val remaining:Long?,val funds:Long,val daily:Long,
-    val reserved:Long,val forecast:Long,val saved:Long,val rate:String,val used:Map<String,Long>,val reservedByCategory:Map<String,Long>)
+    val reserved:Long,val spent:Long,val forecast:Long,val saved:Long,val rate:String,val used:Map<String,Long>,val reservedByCategory:Map<String,Long>)
 
 internal fun Book.budgetView(day:LocalDate):BudgetView {
     val month=day.toString().take(7)
@@ -35,7 +35,7 @@ internal fun Book.budgetView(day:LocalDate):BudgetView {
     val daily=minOf(funds,remaining ?: funds).coerceAtLeast(0)/(days+1)
     val future=BigDecimal.valueOf(ordinary.coerceAtLeast(0)).multiply(BigDecimal.valueOf(days.toLong()))
         .divide(BigDecimal.valueOf(day.dayOfMonth.toLong()),0,RoundingMode.CEILING).longValueExact()
-    return BudgetView(remaining,funds,daily,pending,spent+pending+future,income-spent,savingsRate(income,spent),used,reserve)
+    return BudgetView(remaining,funds,daily,pending,spent,spent+pending+future,income-spent,savingsRate(income,spent),used,reserve)
 }
 
 internal fun Finance.withCap(category:String,amount:Long):Finance {
