@@ -181,6 +181,13 @@
 - `SchedulePanel.kt`：RecurringOverview 的行尾空白摺入 `remember(b,vm.day)` 區塊，重組不再逐行重新串接。
 - 此變更以 versionCode 48 / versionName 1.8.19 發布（功能 commit `e0b90a5`、bump commit `0958f36`、tag `v1.8.19`），91 項單元測試、7 項模擬器測試通過，v1.8.18 原地升級驗證資產保留。
 
+## 發布後追加十六（輸入列智慧輔助每按鍵配置優化，對應 v1.8.20）。
+
+- `TerminalAssist.kt`：`assist()` 在別名表空白時直接重用常數 `completions`，不再每次按鍵配置合併清單並 `distinct`。
+- `TerminalAssist.kt`：建議清單改單趟走訪、湊滿 8 個即停，取代 `filter→take→map` 的三份中間清單。
+- `TerminalAssist.kt`：拼字相近提示的 `verb.lowercase()` 提出迴圈外，不再每個選項重新配置字串。
+- 此變更以 versionCode 49 / versionName 1.8.20 發布（功能 commit `e494a50`、bump commit `8957791`、tag `v1.8.20`），91 項單元測試、7 項模擬器測試通過，v1.8.19 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
