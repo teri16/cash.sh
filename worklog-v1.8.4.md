@@ -248,6 +248,12 @@
 - `FavoritePanel.kt`：標題字串改 `remember(income,notes)`；常用列快照（標籤與動作按鈕）改 `remember`，搜尋按鍵重組不再逐列串接 ★ 前綴或 buildList。
 - `SchedulePanel.kt`：排程列快照（標題、副標、狀態、動作按鈕）改 `PlanRow` remember，列內 Field 按鍵重組不再逐列 text()／frequency() 串接或 buildList。
 - `MainActivity.kt`：定期預留字串改 `remember(reserved)`。
+- `Panels.kt`：加密與快照開關兩態標籤、建立帳本模式按鈕標籤 hoist 為常數；主題標題與面板標題改 `remember`；備份說明與儲存按鈕標籤改 `remember(export,encrypted)`。
+- `SchedulePanel.kt`：定期扣款列標題改 `remember(lines)`；進階設定按鈕兩態標籤 hoist；結束日標籤改 `remember(end)`。
+- `Integration.kt`：Android 通知面板五組開關標籤（每天提醒、常駐通知、到期通知、小工具金額、快速記帳後）hoist 為常數表。
+- `DrivePanel.kt`：連結按鈕兩態標籤改 `remember(settings.account)`。
+- `SettingsHub.kt`：規則／別名面板收支切換 chips 與欄位標題表 hoist；移除切換與提交按鈕標籤常數化。
+- `Vault.kt`：外部資料夾按鈕兩態標籤 hoist。
 
 ## 已知限制
 
