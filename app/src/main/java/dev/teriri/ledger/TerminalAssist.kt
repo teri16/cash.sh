@@ -57,12 +57,21 @@ internal fun assist(input:String,book:Book,day:LocalDate,history:List<String>):A
         catch(e:IllegalArgumentException) { Assist(if(expr.last() in "+-*/×÷(") "請繼續輸入算式" else e.message.orEmpty(),warning=true) }
     }
     val verb=raw.substringBefore(' ')
-    val options=(completions+book.aliases.keys.filterNot { it in hiddenKeys }).distinct()
-    val choices=options.filter { it.startsWith(raw,true) && it!=raw }.take(8).map { Completion(it) }
+    // 無別名時直接重用常數表：不再每次按鍵配置合併清單並 distinct。
+    val options=if(book.aliases.isEmpty()) completions
+        else (completions+book.aliases.keys.filterNot { it in hiddenKeys }).distinct()
+    // 單趟走訪、湊滿 8 個即停，取代 filter→take→map 的三份中間清單。
+    val choices=ArrayList<Completion>(8)
+    for(option in options) {
+        if(choices.size==8) break
+        if(option.startsWith(raw,true) && option!=raw) choices.add(Completion(option))
+    }
     if(choices.isNotEmpty() || (verb in reserved && verb!="add") || verb in book.aliases.keys)
         return Assist(syntax[verb].orEmpty(),choices)
     if(verb.length in 3..16 && verb.all { it in 'a'..'z' || it in 'A'..'Z' } && verb!="add" && raw.none { it.isDigit() }) {
-        val close=options.filter { ' ' !in it && near(verb.lowercase(),it) }.take(3)
+        // lowercase 提出迴圈外，不再每個選項重新配置字串。
+        val lower=verb.lowercase()
+        val close=options.filter { ' ' !in it && near(lower,it) }.take(3)
         if(close.isNotEmpty()) return Assist("是否要輸入",close.map { Completion(it,it+raw.removePrefix(verb)) })
     }
     val start=raw.indexOfLast { it==';' || it=='；' }+1
