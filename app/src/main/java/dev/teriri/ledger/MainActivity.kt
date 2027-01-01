@@ -136,7 +136,8 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val summary = remember(book,vm.day) { book.summary(vm.day) }
     val holdings=remember(book) { book.finance.portfolio() }
     val assetLabel=if(holdings.active) "淨資產" else "總資產"
-    val assetValue=holdings.net(summary.assets).money()
+    // 頭部顯示字串只在 holdings 或 summary 變動時重算，不再每次按鍵重組重新串接＋money() 格式化。
+    val assetValue=remember(holdings,summary) { holdings.net(summary.assets).money() }
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = vm.rows
     val rowTotal=remember(rows) { rows.sumOf { it.delta } }
@@ -157,8 +158,10 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     Row(Modifier.fillMaxWidth().clickable { vm.submit("ls") },verticalAlignment=Alignment.CenterVertically) {
         BasicText("今日支出",Modifier.weight(36f),style=mono.copy(fontWeight=FontWeight.Bold),
             maxLines=1,autoSize=TextAutoSize.StepBased(9.sp,23.sp))
-        BasicText((if(summary.today<0) "+$" else "−$")+kotlin.math.abs(summary.today).money(),Modifier.weight(64f),
-            style=mono.copy(color=if(summary.today<0) mint else coral,fontWeight=FontWeight.Bold,textAlign=TextAlign.End),
+        val baseStyle=mono
+        val todayColor=if(summary.today<0) mint else coral
+        BasicText(remember(summary) { (if(summary.today<0) "+$" else "−$")+kotlin.math.abs(summary.today).money() },Modifier.weight(64f),
+            style=remember(baseStyle,todayColor) { baseStyle.copy(color=todayColor,fontWeight=FontWeight.Bold,textAlign=TextAlign.End) },
             maxLines=1,autoSize=TextAutoSize.StepBased(7.sp,prefs.large.sp))
     }
     // 無消費標記檢查每次重組不再重新串接日期字串。
@@ -172,20 +175,29 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     // budget() 每次重組都掃描預算表鍵；同一 (book,day) 只解析一次。
     val budgetLimit=remember(book,vm.day) { book.budget(vm.day) }
     if(compact) {
-        val balance=budgetLimit?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
-        Label(assetLabel+" "+assetValue+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
-        Label("本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
+        // 緊湊分支兩行字串只在預算、摘要或預留變動時重算。
+        val header=remember(assetLabel,assetValue,budgetLimit,summary,reserved) {
+            val balance=budgetLimit?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
+            assetLabel+" "+assetValue+" · 預算餘額 "+balance
+        }
+        val flow=remember(summary) { "本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money() }
+        Label(header,mint,13,Modifier.horizontalScroll(rememberScrollState()))
+        Label(flow,ink,13,Modifier.horizontalScroll(rememberScrollState()))
     } else {
-        PairLine("❯ overview",vm.day.format(monthHeaderFormat)+" · TWD",muted)
+        // 概覽日期與摘要 AnnotatedString 只在日期或摘要變動時重算。
+        val headerDate=remember(vm.day) { vm.day.format(monthHeaderFormat)+" · TWD" }
+        PairLine("❯ overview",headerDate,muted)
         PairLine(assetLabel,assetValue)
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
             Label("本月收支餘 ",size=14)
-            Text(buildAnnotatedString {
-                withStyle(SpanStyle(color=mint)) { append("+" + summary.income.money()) }
+            val incomeColor=mint
+            val expenseColor=if(summary.expense<0) mint else coral
+            Text(remember(summary,incomeColor,expenseColor) { buildAnnotatedString {
+                withStyle(SpanStyle(color=incomeColor)) { append("+" + summary.income.money()) }
                 append("/")
-                withStyle(SpanStyle(color=if(summary.expense<0) mint else coral)) { append(summary.expense.expenseText()) }
+                withStyle(SpanStyle(color=expenseColor)) { append(summary.expense.expenseText()) }
                 append("/" + (summary.income - summary.expense).money())
-            },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
+            } },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
         }
         Column(Modifier.clickable { vm.submit("budget") }) {
             if (budgetLimit == null) PairLine("每月預算","未啟用 · 設定",blue)
@@ -249,7 +261,11 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                 TransactionLine(i+1,e,vm.filter!="ls" && vm.filter!="ls today",
                     Modifier.clickable(enabled=!vm.busy) { vm.edit(e) })
             }
-            item { PairLine("共 ${rows.size} 筆","合計 "+rowTotal.money(),muted) }
+            item {
+                // 列數與合計字串只在清單變動時重算。
+                val counts=remember(rows,rowTotal) { "共 ${rows.size} 筆" to "合計 "+rowTotal.money() }
+                PairLine(counts.first,counts.second,muted)
+            }
         }
         items(vm.messages) { line ->
             val cmd=line.startsWith("❯ ")

@@ -50,7 +50,9 @@ fun Toolbar(vm:CashModel, book:Book) {
             Column(Modifier.weight(1f)) {
                 if(prefix.isBlank()) {
                     val n=book.finance.prefs.rows
-                    vm.shortcuts.chunked((vm.shortcuts.size+n-1)/n).forEach { group ->
+                    // 快捷鍵分組只在快捷鍵或列數變動時重算，不再每次按鍵重組重新 chunked。
+                    val groups=remember(vm.shortcuts,n) { vm.shortcuts.chunked((vm.shortcuts.size+n-1)/n) }
+                    groups.forEach { group ->
                         Row(Modifier.horizontalScroll(rememberScrollState())) {
                         group.forEach { name ->
                         Key(name,!vm.busy) {

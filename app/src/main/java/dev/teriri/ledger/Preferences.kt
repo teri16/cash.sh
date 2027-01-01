@@ -76,9 +76,16 @@ val blue:Color @Composable get()=LocalColors.current[4]
 val coral:Color @Composable get()=LocalColors.current[5]
 val lineColor:Color @Composable get()=LocalColors.current[6]
 val amber:Color @Composable get()=LocalColors.current[7]
-val mono:TextStyle @Composable get()=with(LocalPrefs.current) {
-    TextStyle(color=ink,fontFamily=listOf(FontFamily.Monospace,FontFamily.SansSerif,FontFamily.Serif)[face],
-        fontSize=font.sp,lineHeight=(font+space).sp,fontWeight=if(bold) FontWeight.Bold else FontWeight.Normal)
+// 字體面清單只建一次；mono TextStyle 依 (prefs,colors) 快取，
+// 不再每次 Label()／TransactionLine 取用時重建。
+private val faces=listOf(FontFamily.Monospace,FontFamily.SansSerif,FontFamily.Serif)
+val mono:TextStyle @Composable get() {
+    val prefs=LocalPrefs.current
+    val colors=LocalColors.current
+    return remember(prefs,colors) {
+        TextStyle(color=colors[1],fontFamily=faces[prefs.face],fontSize=prefs.font.sp,
+            lineHeight=(prefs.font+prefs.space).sp,fontWeight=if(prefs.bold) FontWeight.Bold else FontWeight.Normal)
+    }
 }
 
 @Composable
