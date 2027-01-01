@@ -142,6 +142,15 @@
 - `Portfolio.kt`：投資市值與未償負債單遍累加，取代兩趟 `sumOf`。
 - 此變更以 versionCode 43 / versionName 1.8.14 發布（功能 commit `d02832a`、bump commit `8584280`、tag `v1.8.14`），91 項單元測試、7 項模擬器測試通過，v1.8.13 原地升級驗證資產保留。
 
+## 發布後追加十一（結算 noSpend 單遍、排程摘要單遍、報表聚合單遍、手勢短路，對應 v1.8.15）。
+
+- `Finance.kt`：`post()` 結算以單遍迴圈收集非定期支出日期，並改以 `hashSetOf` 相減；原本 `Set - List` 的 `removeAll` 對 List 逐筆 contains 是 O(n×m)，雜湊集合後降為線性。
+- `SchedulePanel.kt`：本月已扣金額單遍累加，取代 `filter+sumOf`；待定金額與浮動筆數單遍同時累加，取代 `sumOf+count` 兩趟。
+- `Reports.kt`：支出分類／備註明細聚合改單遍 `linkedMapOf` 累加，取代 `groupBy+mapValues` 兩趟（鍵順序不变）。
+- `Store.kt`：批次備註學習規則改單遍迴圈寫入，取代 `filter+forEach` 兩趟。
+- `MainActivity.kt`：縮放手勢雙指計數找到 2 指即短路，指針事件不再全掃 changes。
+- 此變更以 versionCode 44 / versionName 1.8.15 發布（功能 commit `1c7de54`、bump commit `7441dfb`、tag `v1.8.15`），91 項單元測試、7 項模擬器測試通過，v1.8.14 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
