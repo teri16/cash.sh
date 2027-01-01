@@ -188,6 +188,13 @@
 - `TerminalAssist.kt`：拼字相近提示的 `verb.lowercase()` 提出迴圈外，不再每個選項重新配置字串。
 - 此變更以 versionCode 49 / versionName 1.8.20 發布（功能 commit `e494a50`、bump commit `8957791`、tag `v1.8.20`），91 項單元測試、7 項模擬器測試通過，v1.8.19 原地升級驗證資產保留。
 
+## 發布後追加十七（mono TextStyle 快取與頭部字串 memoize，對應 v1.8.21）。
+
+- `Preferences.kt`：`mono` 由每次存取重建 `TextStyle`（含 `listOf(...)` 字體面配置）改為 `remember(prefs,colors)` 快取，字體面清單 hoist 為常數 `faces`；`Label()` 與每列交易取用不再重建。
+- `MainActivity.kt`：今日支出字樣與樣式、compact 分支兩行、概覽日期、摘要 AnnotatedString、列數合計字串均改 `remember`，按鍵重組不再重新串接＋格式化。
+- `Shortcuts.kt`：快捷列分組改 `remember(vm.shortcuts,rows)`，不再每次按鍵重組重新 `chunked`。
+- 此變更以 versionCode 50 / versionName 1.8.21 發布（功能 commit `d50b94b`、bump commit `e47a2ab`、tag `v1.8.21`），91 項單元測試、7 項模擬器測試通過，v1.8.20 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
