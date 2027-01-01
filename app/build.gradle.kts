@@ -18,8 +18,8 @@ android {
         applicationId = "dev.teriri.ledger"
         minSdk = 29
         targetSdk = 35
-        versionCode = 38
-        versionName = "1.8.9"
+        versionCode = 39
+        versionName = "1.8.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }
