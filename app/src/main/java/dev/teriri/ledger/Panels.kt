@@ -13,7 +13,13 @@ import androidx.compose.ui.unit.dp
 
 @Composable
 fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
-    OutlinedTextField(text,{ update(if(number) it.filter(Char::isDigit).take(12) else it.take(if(title=="備註（選填）") 324 else 256)) },
+    // 數字欄以單迴圈收集數字，不再每次按鍵配置 filter 中間清單。
+    fun digits(s:String):String {
+        val b=StringBuilder(12)
+        for(c in s) { if(b.length==12) break; if(c.isDigit()) b.append(c) }
+        return b.toString()
+    }
+    OutlinedTextField(text,{ update(if(number) digits(it) else it.take(if(title=="備註（選填）") 324 else 256)) },
         label={ Text(title) },singleLine=true,modifier=Modifier.fillMaxWidth(),
         keyboardOptions=KeyboardOptions(keyboardType=when {
             secret -> KeyboardType.Password

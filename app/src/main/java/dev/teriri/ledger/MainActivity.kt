@@ -296,9 +296,12 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
 internal fun TransactionLine(index:Int?,e:Entry,showDate:Boolean,modifier:Modifier=Modifier) {
     val style=mono
     val small=(LocalPrefs.current.font-2).sp
-    val amount=(if(e.income) "+" else "−")+e.amount.money()
-    val amountStyle=style.copy(color=if(e.income) mint else coral,textAlign=TextAlign.End,
-        fontFeatureSettings="tnum")
+    // 金額字串與樣式只在該筆變動時重建；amount.length 只計算一次。
+    val amount=remember(e) { (if(e.income) "+" else "−")+e.amount.money() }
+    val amountColor=if(e.income) mint else coral
+    val amountStyle=remember(e,style,amountColor) {
+        style.copy(color=amountColor,textAlign=TextAlign.End,fontFeatureSettings="tnum")
+    }
     // Every column is a share of the whole row, independent of its text.
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical=if(index==null) 1.dp else 5.dp)) {
         val minimumWidth=with(androidx.compose.ui.platform.LocalDensity.current) { (amount.length*6).sp.toDp() }

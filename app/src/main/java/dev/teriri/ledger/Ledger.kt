@@ -215,12 +215,16 @@ fun Book.frequentNotes(income:Boolean,category:String):List<String> {
     val prefix=if(income) "+" else "-"
     val prefs=finance.prefs
     val pins=prefs.pinnedNotes.withIndex().associate { it.value to it.index }
+    // 每筆備註只串接一次 prefix；排序不再於每次比較時重新串接字串。
     return entries.asReversed().asSequence().filter { it.income==income && it.refundOf==null &&
         (category.isBlank() || it.category==category.trim()) }
         .map { it.memo }.filter { it.isNotBlank() }.groupingBy { it }.eachCount()
         .entries.filterNot { prefix+it.key in prefs.hiddenNotes }
-        .sortedWith(compareBy<Map.Entry<String,Int>> { pins[prefix+it.key] ?: Int.MAX_VALUE }.thenByDescending { it.value })
-        .take(prefs.quick).map { it.key }
+        .map { Triple(it.key,prefix+it.key,it.value) }
+        .sortedWith(compareBy<Triple<String,String,Int>> { pins[it.second] ?: Int.MAX_VALUE }.thenByDescending { it.third })
+        .take(prefs.quick)
+        .map { it.first }
+        .toList()
 }
 
 fun Book.confirmedCategory(memo:String,income:Boolean):String? {
