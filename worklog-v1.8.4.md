@@ -103,6 +103,15 @@
 - 驗證：`dumpsys input_method` 確認主輸入欄 editor 為 `inputType=0x1`（TYPE_CLASS_TEXT）、`noAutoCorrect`、imeOptions 含 IME_ACTION_SEND。
 - 此變更以 versionCode 39 / versionName 1.8.10 發布（功能 commit `386841f`、bump commit `4aac4ab`、tag `v1.8.10`），91 項單元測試、7 項模擬器測試通過，v1.8.9 原地升級資產 3,000 保留。
 
+## 發布後追加七：重複掃描與重複解析消除（同日，發布為 v1.8.11）
+
+- `Ledger.kt`：`validate()` 單遍化——重複索引（`indexed`）、排程鍵收集（`scheduled`）、退款分組（`refunds`）與餘額累加合併為同一趟 entries 掃描，取代原本額外的 `mapNotNull { it.scheduleKey }`、`filter { it.refundOf != null }.groupBy` 與 `assets` 摺疊；餘額改用 `finance.corrections` 的 `fold` 加 `Math.addExact` 直接累加 `e.delta`，不再走 `assets` 屬性。
+- `Finance.kt`：`replacePlan` 的 carryover 抽取——下次扣款日、目前期間地板與提前跳過款項 carryover 的三組重複 `when(draft.unit)` 週期計算，抽成共用的 `periodStart(unit,day,week)`／`periodEnd(unit,start)`；語意等價（月／年／週／日四種週期的起訖一致）。
+- `SettingsHub.kt`：設定頁分類 chips 改用 `remember(b,income) { b.categories(income) }`，recomposition 不再重掃全部 entries、排程與規則。
+- `Panels.kt`：編輯面板 `entry.time` 共享解析——`orig = remember(entry) { LocalDateTime.parse(entry.time) }`，Save 按鈕的時間戳比對不再重複 `LocalDateTime.parse`。
+- `DriveApi.kt`：版本輪替的建立時間只解析一次——`stamped = files.map { it to Instant.parse(it.created) }`，filter 與 sort 共用同一份時間戳，不再對同一字串重複 parse。
+- 此變更以 versionCode 40 / versionName 1.8.11 發布（功能 commit `9e5ddc2`、bump commit `8a69083`、tag `v1.8.11`），91 項單元測試、7 項模擬器測試通過，v1.8.10 原地升級資產 3,000 保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
