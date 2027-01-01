@@ -202,6 +202,13 @@
 - `Panels.kt`：`Field` 數字欄改單迴圈收集數字，不再每次按鍵配置 `filter` 中間清單。
 - 此變更以 versionCode 51 / versionName 1.8.22 發布（功能 commit `bdeed61`、bump commit `4f2a89d`、tag `v1.8.22`），91 項單元測試、7 項模擬器測試通過，v1.8.21 原地升級驗證資產保留。
 
+## 發布後追加十九（SettingsHub 連結表快取與 PortfolioPanel 摘要 remember，對應 v1.8.23）。
+
+- `SettingsHub.kt`：25 個 SettingLink 連結表改 `remember(b,day,shortcuts,local,cloud,lock,daily,assets,panel)` 快取；搜尋過濾與分組改 `remember(links,search)`／`remember(filtered)`，搜尋欄按鍵不再每次重組重建連結表＋filter＋groupBy。
+- `Portfolio.kt`：`PortfolioPanel` 淨資產摘要字串與未結清清單改 `remember`，名稱與金額欄按鍵不再觸發重算；分頁與類型列 hoist 為常數。
+- `Reports.kt`：`report()` 的模式與開關表 hoist 為頂層常數，不再每次呼叫配置。
+- 此變更以 versionCode 52 / versionName 1.8.23 發布（功能 commit `4aba428`、bump commit `85dbfe1`、tag `v1.8.23`），91 項單元測試、7 項模擬器測試通過，v1.8.22 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
