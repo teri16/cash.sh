@@ -122,6 +122,17 @@
 - `SchedulePanel.kt`：總覽列的 `list.count { it.date<=vm.day }` 與 `b.reserved(vm.day)` 各自只計算一次，remember 區塊內的重複呼叫消除。
 - 此變更以 versionCode 41 / versionName 1.8.12 發布（功能 commit `edcdfb5`、bump commit `d328a4c`、tag `v1.8.12`），91 項單元測試、7 項模擬器測試通過，v1.8.11 原地升級驗證資產保留。
 
+## 發布後追加九（預算與列尾 memoize、週期選項常數化、單遍收集，對應 v1.8.13）。
+
+- `MainActivity.kt`：Ledger 重組時 compact 與一般分支兩處 `book.budget(vm.day)` 合併為單一 `remember(book,vm.day)`；列尾 `rows.sumOf { it.delta }` 改為 `remember(rows)`，清單頁尾不再每次重組全表加總。
+- `BudgetPlan.kt`：分類上限清單 `sortedBy` 改為 `remember(f.categoryCaps,state)`，僅當上限或用量變動時重排。
+- `SchedulePanel.kt`：週期選項提升為頂層 `cycleValues`／`cycleKeys` 常數；`PlanForm` 不再每次重組複製 `cycles.values.toList()`，點擊反查由 O(n) 降為 O(1)。
+- `Scheduler.kt`：無消費標記日期以 `hashSetOf` 單遍收集，取代 `filter+map+toSet` 三趟遍歷。
+- `Finance.kt`：`refund()` 退款上限以 `sumOf { if(...) }` 單遍累加，消除 `filter+sumOf` 兩趟掃描。
+- `Reports.kt`：年視圖每月收入／支出單遍累加，取代 `sumOf(netIncome)+sumOf(netExpense)` 兩趟。
+- `DeviceTest.kt`：新增 `@Before` 以 UiAutomation shell 預授 `POST_NOTIFICATIONS`。乾淨安裝會重置 runtime 權限，原本點「確認排程」的 Confirm 會彈出系統授權框蓋住 Activity，與 `waitText` 輪詢形成競態（模擬器上重現 2/2 失敗）；預授後授權框不再出現，測試穩定。
+- 此變更以 versionCode 42 / versionName 1.8.13 發布（功能 commit `cf17b1f`、bump commit `9970c85`、測試 commit `cc2b3c2`、tag `v1.8.13`），91 項單元測試、7 項模擬器測試通過，v1.8.12 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
