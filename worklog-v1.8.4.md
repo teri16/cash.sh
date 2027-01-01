@@ -151,6 +151,14 @@
 - `MainActivity.kt`：縮放手勢雙指計數找到 2 指即短路，指針事件不再全掃 changes。
 - 此變更以 versionCode 44 / versionName 1.8.15 發布（功能 commit `1c7de54`、bump commit `7441dfb`、tag `v1.8.15`），91 項單元測試、7 項模擬器測試通過，v1.8.14 原地升級驗證資產保留。
 
+## 發布後追加十二（BudgetPlan 預算 memoize、noSpend hoist、年視圖單遍、replacePlan 前綴 hoist，對應 v1.8.16）。
+
+- `BudgetPlan.kt`：`book.budget(vm.day)` 改為 `remember(book,vm.day)`，重組時不再掃描預算表鍵（與 v1.8.13 主畫面修複同型）。
+- `MainActivity.kt`：無消費標記檢查 hoist 為 `remember(book,vm.day)`，不再每次重組串接日期字串。
+- `Reports.kt`：年視圖每月收入與支出單遍 `LongArray` 累加，取代 `groupBy` 的每月中間清單配置。
+- `Finance.kt`：`replacePlan` 的排程 id 前綴提出迴圈（原本逐 key 重複串接 `id+"@"`），`handled` 掃描單遍收集已處理日期，carryover 迴圈改單遍 for。
+- 此變更以 versionCode 45 / versionName 1.8.16 發布（功能 commit `66fd85e`、bump commit `c9b19ca`、tag `v1.8.16`），91 項單元測試、7 項模擬器測試通過，v1.8.15 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
