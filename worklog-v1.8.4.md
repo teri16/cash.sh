@@ -167,6 +167,13 @@
 - `Reports.kt`：`stat trend` 趨勢桶累加改單遍 `linkedMapOf`，取代 `groupBy+mapValues` 兩趟與每桶清單配置。
 - 此變更以 versionCode 46 / versionName 1.8.17 發布（功能 commit `e3a5cf3`、bump commit `cd79041`、tag `v1.8.17`），91 項單元測試、7 項模擬器測試通過，v1.8.16 原地升級驗證資產保留。
 
+## 發布後追加十四（suggest 單遍掃描、due 字串範圍先行過濾、reservedByCategory 單次 indexOf，對應 v1.8.18）。
+
+- `Ledger.kt`：`suggest` 分類推測改單遍反向掃描，同時收集第一個確切與第一個部分比對（原本兩趟走訪序列）；規則比對改手動掃描取最長鍵，不再配置 `filter` 中間清單。
+- `Finance.kt`：`due()` 的待處理鍵先以 ISO 日期字串範圍過濾再 `LocalDate.parse`（字典序即時間序），避免解析範圍外日期。
+- `Finance.kt`：`reservedByCategory` 的待處理鍵改單次 `indexOf('@')` 掃描，取代 `substringAfter`＋`substringBefore` 兩趟走訪。
+- 此變更以 versionCode 47 / versionName 1.8.18 發布（功能 commit `1e1a96b`、bump commit `2c81c57`、tag `v1.8.18`），91 項單元測試、7 項模擬器測試通過，v1.8.17 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
