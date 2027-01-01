@@ -98,7 +98,8 @@ data class Finance(
 }
 
 data class Due(val rule:Schedule,val date:LocalDate) {
-    val key get()=rule.id+"@"+date
+    // key construction-time concatenation only once; repeated lookups no longer re-splice the string.
+    val key=rule.id+"@"+date
     fun entry(book:Book,amount:Long):Entry {
         val at=date.atStartOfDay().toString()
         return Entry(rule.item.takeUnless { it==rule.category }.orEmpty(),amount,rule.income,rule.category,amount.toString(),rule.note,at,
@@ -107,7 +108,8 @@ data class Due(val rule:Schedule,val date:LocalDate) {
 }
 
 fun Book.budget(day:LocalDate):Long? {
-    val key=finance.budgets.keys.filter { it<=YearMonth.from(day).toString() }.maxOrNull()
+    val month=YearMonth.from(day).toString()
+    val key=finance.budgets.keys.filter { it<=month }.maxOrNull()
     return if(key==null) settings.budget else finance.budgets[key]
 }
 
@@ -131,8 +133,9 @@ internal fun Book.reservedByCategory(day:LocalDate):Map<String,Long> {
     }
     due(first,YearMonth.from(day).atEndOfMonth()).forEach { reserve(it.rule) }
     val plans=finance.plans.associateBy { it.id }
-    finance.waiting.keys.filter { it !in finance.handled && it.substringAfter('@')<first.toString() }
-        .forEach { plans[it.substringBefore('@')]?.let(::reserve) }
+    val firstStr=first.toString()
+    for(k in finance.waiting.keys)
+        if(k !in finance.handled && k.substringAfter('@')<firstStr) plans[k.substringBefore('@')]?.let(::reserve)
     return totals
 }
 

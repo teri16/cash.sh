@@ -68,11 +68,16 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
         (!dailyOnly || !it.recurring) && (!scheduledOnly || it.recurring) && (category==null || it.category==category)
     }
     val rows=subset.filter(span::includes)
-    val incoming=rows.sumOf(Entry::netIncome)
-    val spent=rows.sumOf(Entry::netExpense)
+    // 單遍：收入、支出、定期支出與非零支出清單同時累加。
+    var incoming=0L; var spent=0L; var regular=0L
+    val costs=ArrayList<Entry>(rows.size)
+    for(r in rows) {
+        val expense=r.netExpense
+        spent+=expense
+        incoming+=r.netIncome
+        if(expense!=0L) { costs+=r; if(r.recurring) regular+=expense }
+    }
     if(mode=="close") return monthlyClose(span,rows,incoming,spent)
-    val regular=rows.filter { it.recurring }.sumOf(Entry::netExpense)
-    val costs=rows.filter { it.netExpense!=0L }
     val refunded=costs.mapNotNullTo(hashSetOf()) { it.refundOf }
     val originals=if(refunded.isEmpty()) emptyMap() else entries.filter { it.id in refunded }.associateBy { it.id }
     fun spendingLabel(row:Entry,fallback:String)=(originals[row.refundOf] ?: row).memo.ifBlank { fallback }
@@ -93,12 +98,18 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
                 else Period(span.start.minusMonths(1),span.end.minusMonths(1))
             val previous=subset.filter(other::includes)
             lines.add("比較基準  ${other.start} ~ ${other.end}")
-            val prior=previous.sumOf(Entry::netExpense)
+            // 單遍：前期收入、支出與分類差額同時累加。
+            var prior=0L; var priorIncome=0L
+            val changes=linkedMapOf<String,Long>()
+            for(p in previous) {
+                val expense=p.netExpense
+                prior+=expense
+                priorIncome+=p.netIncome
+                changes[p.category]=(changes[p.category] ?: 0L)-expense
+            }
             line(if(across) "前期支出" else "上月支出",prior)
             lines.add("支出變化  "+(spent-prior).money()+" · "+percent(spent-prior,prior))
-            line("收入變化",incoming-previous.sumOf(Entry::netIncome))
-            val changes=linkedMapOf<String,Long>()
-            previous.forEach { changes[it.category]=(changes[it.category] ?: 0L)-it.netExpense }
+            line("收入變化",incoming-priorIncome)
             rows.forEach { changes[it.category]=(changes[it.category] ?: 0L)+it.netExpense }
             changes.forEach { (cat,delta) -> if(delta!=0L) line(cat,delta) }
         }

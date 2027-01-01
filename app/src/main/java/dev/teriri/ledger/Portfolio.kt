@@ -19,8 +19,14 @@ data class Valuation(val debt:Boolean,val name:String,val date:String,val amount
 }
 
 class Portfolio(val latest:List<Valuation>) {
-    val investments=latest.sumOf { if(it.debt) 0L else it.amount }
-    val debts=latest.sumOf { if(it.debt) it.amount else 0L }
+    val investments:Long
+    val debts:Long
+    init {
+        // Single pass accumulates investment market value and outstanding debts.
+        var inv=0L; var dbt=0L
+        for(v in latest) if(v.debt) dbt+=v.amount else inv+=v.amount
+        investments=inv; debts=dbt
+    }
     val active get()=investments!=0L || debts!=0L
     fun net(balance:Long)=Math.subtractExact(Math.addExact(balance,investments),debts)
     fun summary(balance:Long)="帳本餘額 "+balance.money()+"\n投資市值 "+investments.money()+
