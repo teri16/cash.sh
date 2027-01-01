@@ -18,6 +18,10 @@ data class Valuation(val debt:Boolean,val name:String,val date:String,val amount
     }
 }
 
+// 分頁與類型列只建一次；PortfolioPanel 按鍵重組不再配置。
+private val portfolioKinds=listOf(false,true)
+private val pagerChips=listOf("Prev","Next")
+
 class Portfolio(val latest:List<Valuation>) {
     val investments:Long
     val debts:Long
@@ -78,11 +82,13 @@ fun PortfolioPanel(vm:CashModel,book:Book) {
     var name by remember { mutableStateOf("") }
     var value by remember { mutableStateOf("") }
     var page by remember(debt) { mutableIntStateOf(0) }
-    val rows=positions.latest.filter { it.debt==debt && it.amount>0 }
-    Label(positions.summary(balance),mint)
+    // 摘要字串與清單只在 positions、debt 或餘額變動時重建；名稱與金額欄按鍵不再觸發重算。
+    val summaryText=remember(positions,balance) { positions.summary(balance) }
+    val rows=remember(positions,debt) { positions.latest.filter { it.debt==debt && it.amount>0 } }
+    Label(summaryText,mint)
     Label("僅填帳本外的市值或未償餘額。若帳本已計入，請先校正，避免重複。",muted,13)
     Row {
-        for(kind in listOf(false,true)) TextButton(onClick={ debt=kind; name=""; value=""; vm.error="" }) {
+        for(kind in portfolioKinds) TextButton(onClick={ debt=kind; name=""; value=""; vm.error="" }) {
             Text((if(debt==kind) "✓ " else "")+if(kind) "負債" else "投資")
         }
     }
@@ -99,5 +105,5 @@ fun PortfolioPanel(vm:CashModel,book:Book) {
             Text(v.name+"  "+v.amount.money()+" · "+v.date)
         }
     }
-    if(rows.size>8) Chips(listOf("Prev","Next")) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,rows.lastIndex/8) }
+    if(rows.size>8) Chips(pagerChips) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,rows.lastIndex/8) }
 }

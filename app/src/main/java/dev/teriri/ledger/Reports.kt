@@ -8,6 +8,9 @@ import kotlin.math.roundToLong
 private val reportDayRange = Regex("""[1-9]\d{0,3}d""")
 private val reportYear = Regex("""\d{4}""")
 private val reportYearMonth = Regex("""\d{4}[-/]\d{1,2}""")
+// 模式與開關表只建一次；report() 不再每次呼叫配置。
+private val reportModes=listOf("close","top","cat","trend","compare","asset","summary")
+private val reportSwitches=listOf("--daily","--sub","sub","--full","--count","--max","--avg","--amount")
 
 data class Period(val start:LocalDate,val end:LocalDate) {
     init { checkInput(start<=end,"日期區間無效") }
@@ -50,11 +53,9 @@ data class Report(val span:Period,val rows:List<Entry>,val lines:List<String>)
 
 fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report {
     val args=command.trim().split(SPACES).drop(1)
-    val modes=listOf("close","top","cat","trend","compare","asset","summary")
-    val switches=listOf("--daily","--sub","sub","--full","--count","--max","--avg","--amount")
-    val mode=args.firstOrNull { it in modes } ?: "summary"
-    val period=args.filterNot { it in modes || it in switches || it.startsWith('@') }
-    checkInput(period.size<=1 && args.count { it in modes }<=1,"例：stat top m --count")
+    val mode=args.firstOrNull { it in reportModes } ?: "summary"
+    val period=args.filterNot { it in reportModes || it in reportSwitches || it.startsWith('@') }
+    checkInput(period.size<=1 && args.count { it in reportModes }<=1,"例：stat top m --count")
     val scope=period.firstOrNull() ?: if(mode=="close") YearMonth.from(now).minusMonths(1).toString() else "m"
     if(mode=="close") checkInput(args.size==1+period.size && (scope=="m" || reportYearMonth.matches(scope)),"例：stat close 2026-11")
     val span=if(mode=="trend" && period.isEmpty()) Period(now.withDayOfMonth(1).minusMonths(5),now)

@@ -45,7 +45,10 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     val lock=when(store.getString("mode","off")) { "pin" -> "PIN"; "device" -> "裝置驗證"; else -> "未鎖定" }
     val daily=store.getString("daily","").orEmpty().ifBlank { "關閉" }
     val assets by remember(b) { derivedStateOf { b.assets.money() } }
-    val links=listOf(
+    // 連結表只在帳本、日期、快捷列、備份狀態、頁面或安全設定變動時重建；
+    // 搜尋欄按鍵不再每次重組配置 25 個 SettingLink 與串接字串。
+    val links=remember(b,vm.day,vm.shortcuts,local,cloud,lock,daily,assets,vm.panel) {
+        listOf(
         SettingLink("介面與操作","外觀與字體","$theme · ${p.font} sp · 週${"一二三四五六日"[p.week-1]}起算","config","系統設定"),
         SettingLink("介面與操作","鍵盤、縮放與記帳回饋","快捷備註 ${p.quick} 個 · 字重、間距、配色","font","系統設定"),
         SettingLink("介面與操作","快捷列與按鍵順序","${vm.shortcuts.size} 個按鍵 · ${p.rows} 列","keys","快捷列"),
@@ -71,7 +74,8 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
         SettingLink("備份與資料","報表匯出","CSV / XLSX / TXT","export","匯出報表"),
         SettingLink("其他","查看最新版本","目前 v"+BuildConfig.VERSION_NAME+" · 開啟 GitHub Releases","version","GitHub"),
         SettingLink("其他","重設外觀與偏好","保留帳目及分類","reset","重設偏好")
-    )
+        )
+    }
     Row(verticalAlignment=Alignment.CenterVertically) {
         Label("❯ 設定總覽",mint,19,Modifier.weight(1f))
         TextButton(onClick=::leave,enabled=!vm.busy){ Text("Back") }
@@ -79,10 +83,12 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     if(vm.error.isNotBlank() && vm.panel.isBlank()) Label(vm.error,coral,13)
     Field("搜尋設定或指令",search) { search=it }
     LaunchedEffect(search) { scroll.scrollTo(0) }
-    val filtered=links.filter { listOf(it.title,it.section,it.value,it.key,it.target).any { part -> part.contains(search.trim(),true) } }
+    // 過濾與分組只在連結表或搜尋字變動時重算，不再每次按鍵重跑 filter＋groupBy。
+    val filtered=remember(links,search) { links.filter { listOf(it.title,it.section,it.value,it.key,it.target).any { part -> part.contains(search.trim(),true) } } }
+    val grouped=remember(filtered) { filtered.groupBy { it.section } }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
         if(filtered.isEmpty()) Label("沒有符合的設定",muted)
-        filtered.groupBy { it.section }.forEach { (section,rows) ->
+        grouped.forEach { (section,rows) ->
             Label("── $section",blue,13,Modifier.padding(top=14.dp,bottom=4.dp))
             rows.forEach { link ->
                 Row(Modifier.fillMaxWidth().clickable(enabled=!vm.busy) {
