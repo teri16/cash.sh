@@ -202,14 +202,20 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
         Column(Modifier.clickable { vm.submit("budget") }) {
             if (budgetLimit == null) PairLine("每月預算","未啟用 · 設定",blue)
             else {
-                val usage = (summary.expense+reserved).toDouble()/budgetLimit
+                // 預算餘額與進度條字串只在預算、摘要或預留變動時重算；
+                // 輸入欄按鍵重組不再重複 money() 格式化＋字串Repeat＋format。
+                val budgetText=remember(budgetLimit,summary,reserved) {
+                    val usage=(summary.expense+reserved).toDouble()/budgetLimit
+                    val used=(usage*16).toInt().coerceIn(0,16)
+                    Triple((budgetLimit-summary.expense-reserved).money(),
+                        "["+"#".repeat(used)+"-".repeat(16-used)+"] "+
+                            (if (usage > 1) "超支 " else "已使用 ") +
+                            String.format(Locale.TAIWAN,"%.1f%%",usage*100),usage)
+                }
                 if(reserved>0) PairLine("定期預留",reserved.money(),muted)
-                val used = (usage * 16).toInt().coerceIn(0,16)
-                val tint = when { usage >= 1 -> coral; usage >= .7 -> amber; else -> mint }
-                PairLine("預算餘額",(budgetLimit-summary.expense-reserved).money(),tint)
-                Label("["+"#".repeat(used)+"-".repeat(16-used)+"] "+
-                    (if (usage > 1) "超支 " else "已使用 ") +
-                    String.format(Locale.TAIWAN,"%.1f%%",usage*100), tint,13)
+                val tint = when { budgetText.third >= 1 -> coral; budgetText.third >= .7 -> amber; else -> mint }
+                PairLine("預算餘額",budgetText.first,tint)
+                Label(budgetText.second,tint,13)
             }
         }
     }

@@ -16,6 +16,10 @@ fun categoryColor(name:String?)=when(name) {
     else -> ink
 }
 
+// 模式與色板選項只建一次；面板重組不再配置。
+private val modeChips=listOf("支出","收入","分類","備註")
+private val tintLabels=listOf("預設","綠","藍","紅","黃")
+
 @Composable
 fun FavoritePanel(vm:CashModel,b:Book) {
     var draft by remember { mutableStateOf(b.finance.prefs) }
@@ -36,7 +40,7 @@ fun FavoritePanel(vm:CashModel,b:Book) {
         names.filter { it.contains(search,true) }.sortedBy { rank[prefix+it] ?: Int.MAX_VALUE }
     }
     Label((if(income) "收入" else "支出")+" · "+(if(notes) "備註" else "分類"),mint)
-    Chips(listOf("支出","收入","分類","備註")) {
+    Chips(modeChips) {
         when(it) { "支出","收入" -> income=it=="收入"; else -> notes=it=="備註" }
         search=""
     }
@@ -63,7 +67,7 @@ fun FavoritePanel(vm:CashModel,b:Book) {
                 })
         }
         if(!notes) Row {
-            listOf("預設","綠","藍","紅","黃").forEach { tint ->
+            tintLabels.forEach { tint ->
                 Label(tint,categoryColor(tint),14,Modifier.clickable {
                     draft=draft.copy(categoryTint=if(tint=="預設") draft.categoryTint-key else draft.categoryTint+(key to tint))
                 }.padding(7.dp))

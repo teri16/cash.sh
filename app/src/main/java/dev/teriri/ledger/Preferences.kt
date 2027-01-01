@@ -67,6 +67,12 @@ data class Prefs(
 }
 
 val LocalPrefs=staticCompositionLocalOf { Prefs() }
+// 選項清單只建一次；面板重組不再配置。
+private val themeKeys=themes.keys.toList()
+private val themeValues=themes.values.toList()
+private val faceLabels=listOf("Mono","Sans","Serif")
+private val weekLabels=listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun")
+private val feedbackLabels=listOf("Short","Normal","Full")
 private val LocalColors=staticCompositionLocalOf { themes.getValue("Modern").split(" ").map { Color(it.toInt(16) or 0xff000000.toInt()) } }
 val bg:Color @Composable get()=LocalColors.current[0]
 val ink:Color @Composable get()=LocalColors.current[1]
@@ -111,7 +117,7 @@ fun PreferencesPanel(vm:CashModel) {
     var p by remember { mutableStateOf(vm.book!!.finance.prefs) }
     val valid=runCatching { p.validate() }.isSuccess
     Label("外觀 · theme",muted)
-    Choices(themes.keys.toList(),themes.values.indexOf(p.palette)) { p=p.copy(palette=themes.values.toList()[it]) }
+    Choices(themeKeys,themes.values.indexOf(p.palette)) { p=p.copy(palette=themeValues[it]) }
     Label("六位色碼 · 背景 文字 次色 收入 指令 支出 線條 警告",muted,12)
     Field("自訂配色",p.palette) { p=p.copy(palette=it.replace("#","")) }
     if(valid) Theme(p) {
@@ -119,11 +125,15 @@ fun PreferencesPanel(vm:CashModel) {
             Label("❯ ",mint); Label("ls  ",blue); Label("午餐  "); Label("−120",coral)
         }
     }
-    Choices(listOf("Mono","Sans","Serif"),p.face) { p=p.copy(face=it) }
+    Choices(faceLabels,p.face) { p=p.copy(face=it) }
     fun update(key:String,value:Int) { p=p.copy(palette=Prefs().palette).config(key,value.toString()).copy(palette=p.palette) }
-    val values=listOf(Triple("字級 · font",p.font,11..21),Triple("金額 · large",p.large,20..40),
-        Triple("行距 · spacing",p.space,2..12),Triple("留白 · padding",p.margin,4..28),
-        Triple("備註數 · quick",p.quick,1..24),Triple("快捷列 · rows",p.rows,1..3))
+    // 數值列只在字級、金額、行距、留白、備註數或列數變動時重建；
+    // 自訂配色欄按鍵不再重配置六組 Triple。
+    val values=remember(p.font,p.large,p.space,p.margin,p.quick,p.rows) {
+        listOf(Triple("字級 · font",p.font,11..21),Triple("金額 · large",p.large,20..40),
+            Triple("行距 · spacing",p.space,2..12),Triple("留白 · padding",p.margin,4..28),
+            Triple("備註數 · quick",p.quick,1..24),Triple("快捷列 · rows",p.rows,1..3))
+    }
     values.forEach { (name,value,range) ->
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
             Text("$name  $value",Modifier.weight(1f))
@@ -137,9 +147,9 @@ fun PreferencesPanel(vm:CashModel) {
     }
     TextButton(onClick={p=p.copy(keyboard=!p.keyboard)}) {Text("Keyboard "+if(p.keyboard) "ON" else "OFF")}
     Label("每週起始日 · week")
-    Choices(listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun"),p.week-1) { p=p.copy(week=it+1) }
+    Choices(weekLabels,p.week-1) { p=p.copy(week=it+1) }
     Label("成功訊息 · 精簡／標準／詳細")
-    Choices(listOf("Short","Normal","Full"),p.feedback) { p=p.copy(feedback=it) }
+    Choices(feedbackLabels,p.feedback) { p=p.copy(feedback=it) }
     if(!valid) Label("請檢查設定範圍及配色",coral)
     Row {
         Button(onClick={vm.preferences(p)},enabled=valid && !vm.busy) {Text("Save")}
