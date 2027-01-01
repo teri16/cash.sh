@@ -195,6 +195,13 @@
 - `Shortcuts.kt`：快捷列分組改 `remember(vm.shortcuts,rows)`，不再每次按鍵重組重新 `chunked`。
 - 此變更以 versionCode 50 / versionName 1.8.21 發布（功能 commit `d50b94b`、bump commit `e47a2ab`、tag `v1.8.21`），91 項單元測試、7 項模擬器測試通過，v1.8.20 原地升級驗證資產保留。
 
+## 發布後追加十八（TransactionLine 快取與 frequentNotes prefix 單次串接，對應 v1.8.22）。
+
+- `MainActivity.kt`：`TransactionLine` 的金額字串與樣式改 `remember(e)` 快取，`amount.length` 只計算一次；每列交易重組不再重新格式化＋配置樣式。
+- `Ledger.kt`：`frequentNotes` 每筆備註只串接一次 prefix，排序比較不再於每次比較時重新串接字串（原為 O(n log n) 次字串配置）。
+- `Panels.kt`：`Field` 數字欄改單迴圈收集數字，不再每次按鍵配置 `filter` 中間清單。
+- 此變更以 versionCode 51 / versionName 1.8.22 發布（功能 commit `bdeed61`、bump commit `4f2a89d`、tag `v1.8.22`），91 項單元測試、7 項模擬器測試通過，v1.8.21 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
