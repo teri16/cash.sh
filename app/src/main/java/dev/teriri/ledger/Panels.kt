@@ -11,6 +11,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.dp
 
+// 收入／支出旗標與主題清單只建一次；Editor 與 Setup 重組不再配置。
+private val incomeFlags=listOf(false,true)
+private val themeNames=themes.keys.toList()
+
 @Composable
 fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
     // 數字欄以單迴圈收集數字，不再每次按鍵配置 filter 中間清單。
@@ -51,7 +55,7 @@ fun Setup(vm:CashModel) {
         if(full) {
             Label("完整設定 · 分類與外觀")
             Field("支出分類，以空格分隔",categories) { categories=it }
-            Chips(themes.keys.toList()) { theme=it }
+            Chips(themeNames) { theme=it }
             Label("主題 · "+theme)
         }
         Label("早餐 50   +45000 薪水   = 1000/3",blue,13)
@@ -212,7 +216,7 @@ fun Editor(vm:CashModel,entry:Entry) {
         }
     }
     Row {
-        for (flag in listOf(false,true)) TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
+        for (flag in incomeFlags) TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
             Text((if(income==flag) "● " else "○ ")+(if(flag) "收入" else "支出"))
         }
     }

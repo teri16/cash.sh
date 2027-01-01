@@ -45,6 +45,7 @@ private val panelFilters=listOf("全部","待處理","執行中","暫停","已�
 private val statModes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend","月結" to "close")
 private val statFirstKeys=statModes.keys.take(3)
 private val statRestKeys=statModes.keys.drop(3)
+private val statDateChips=listOf("開始日","結束日","重設")
 
 fun Schedule.frequency()=if(step==1) cycles.getValue(unit) else "每 "+step+" "+cycles.getValue(unit).removePrefix("每")
 
@@ -78,9 +79,10 @@ fun SchedulePanel(vm:CashModel,b:Book) {
     Label("新增定期扣款 · 預設每月自動入帳",muted,13)
     if(b.finance.plans.none { !it.cancelled }) Label("尚未設定排程")
     var filter by remember { mutableStateOf("全部") }
-    Chips(panelFilters.map { if(it==filter) "● $it" else it }) { filter=it.removePrefix("● ") }
+    // 篩選列字串只在篩選變動時重串接；列內 Field 按鍵不再重新配置清單。
+    val filterLabels=remember(filter) { panelFilters.map { if(it==filter) "● $it" else it } }
     // 篩選與排序只在排程、待處理清單、篩選或日期變動時重算；
-    // 列內 Field 輸入引發的重组不再重新過濾＋排序全部排程。
+    // 列內 Field 輸入引發的重組不再重新過濾＋排序全部排程。
     val plans=remember(b.finance.plans,open,filter,vm.day) {
         b.finance.plans.withIndex().filter { (_,p) ->
             val d=open[p.id]?.firstOrNull()
@@ -218,7 +220,7 @@ fun StatPanel(vm:CashModel,b:Book) {
     Chips(statFirstKeys) { view=it }
     Chips(statRestKeys) { view=it }
     Rule()
-    if(view!="月結") Chips(listOf("開始日","結束日","重設")) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
+    if(view!="月結") Chips(statDateChips) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
     val lines=remember(b,cmd,vm.day) { b.report(cmd,vm.day).lines }
     // 比較前綴與內文清單只在報表行或檢視變動時重切，重組不再重複 slice＋drop＋map。
     val parts=remember(lines,view) {

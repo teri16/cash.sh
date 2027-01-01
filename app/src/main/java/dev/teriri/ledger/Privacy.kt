@@ -19,6 +19,8 @@ val Context.privacy get()=getSharedPreferences("privacy",Context.MODE_PRIVATE)
 val LocalHost=staticCompositionLocalOf<MainActivity> { error("缺少主畫面") }
 
 private val pinPattern = Regex("[0-9]{6,12}")
+// 逾時選項只建一次；面板重組不再配置。
+private val timeoutChips=listOf("Never","0","30","60","300")
 
 internal fun hashPin(pin:String,salt:ByteArray):ByteArray {
     val spec=javax.crypto.spec.PBEKeySpec(pin.toCharArray(),salt,600000,256)
@@ -62,7 +64,7 @@ fun PrivacyPanel(vm:CashModel) {
         vm.panel=""
     }
     Label("背景自動鎖定 · "+if(timeout<0) "永不" else "$timeout 秒")
-    Chips(listOf("Never","0","30","60","300")) { timeout=it.toIntOrNull() ?: -1 }
+    Chips(timeoutChips) { timeout=it.toIntOrNull() ?: -1 }
     TextButton(onClick={secure=!secure}) { Text("禁止截圖與最近使用預覽："+if(secure) "開" else "關") }
     if(android.os.Build.VERSION.SDK_INT>=33) TextButton(onClick={recent=!recent}) { Text("額外隱藏多工預覽："+if(recent) "開" else "關") }
     Label("遺失自訂 PIN 將無法開啟帳本，請先另存加密備份。",coral,13)

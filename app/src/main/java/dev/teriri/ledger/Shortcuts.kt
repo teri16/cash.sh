@@ -12,6 +12,8 @@ val defaultKeys=listOf("home","set","clear","ls","month","stat","sub","budget","
 val availableKeys=defaultKeys+listOf("week","year","asset","cat","alias","version","android","privacy","zero")
 val legacyBackupKeys=setOf("backup","restore","drive")
 val hiddenKeys=legacyBackupKeys+setOf("export","redo","undo")
+// 快捷列說明字串只建一次；面板重組不再配置。
+private val availableKeysText=availableKeys.joinToString("  ")
 fun activeKeys(keys:List<String>)=keys.filter { it in availableKeys }.distinct().ifEmpty { defaultKeys }
 
 @Composable
@@ -87,9 +89,10 @@ fun CommandPanel(vm:CashModel) {
         "快捷列" -> {
             var value by remember { mutableStateOf(vm.shortcuts.joinToString(" ")) }
             Label("用空格分隔，順序由左至右。可用按鍵如下",muted,14)
-            Label(availableKeys.joinToString("  "),blue,14)
+            Label(availableKeysText,blue,14)
             Field("快捷鍵",value) { value=it }
-            val keys=value.split(' ').filter { it.isNotBlank() }.distinct()
+            // 按鍵解析只在輸入字變動時重算，不再每次重組 split＋filter＋distinct。
+            val keys=remember(value) { value.split(' ').filter { it.isNotBlank() }.distinct() }
             Button(enabled=keys.isNotEmpty() && keys.all { it in availableKeys } && !vm.busy,
                 onClick={ vm.toolbar(keys) }) { Text("Save") }
             TextButton(onClick={value=defaultKeys.joinToString(" ")}) { Text("Reset") }
