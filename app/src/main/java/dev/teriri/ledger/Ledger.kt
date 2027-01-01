@@ -120,14 +120,31 @@ private val known = mapOf("早餐" to "餐飲", "午餐" to "餐飲", "晚餐" t
 
 fun Book.suggest(item: String, income: Boolean): String {
     if(item.isBlank()) return ""
-    val matches = entries.asReversed().asSequence().filter { it.income == income && it.refundOf==null && it.memo.isNotBlank() }
     val options = if (income) finance.prefs.incomeOptions else finance.prefs.categories
     val prefix=if(income) "+" else "-"
-    return options.firstOrNull { it==item } ?: rules[prefix+item] ?: matches.firstOrNull { it.memo == item }?.category
-        ?: known[item]?.takeIf { it in options }
-        ?: rules.entries.filter { it.key.startsWith(prefix) && item.contains(it.key.drop(1)) }.maxByOrNull { it.key.length }?.value
-        ?: matches.firstOrNull { item.contains(it.memo) }?.category
-        ?: known.entries.firstOrNull { it.value in options && item.contains(it.key) }?.value.orEmpty()
+    options.firstOrNull { it==item }?.let { return it }
+    rules[prefix+item]?.let { return it }
+    // 單遍反向掃描：同時收集第一個確切與第一個部分比對，不再兩趟走訪序列。
+    var exact:String?=null
+    var partial:String?=null
+    for(row in entries.asReversed()) {
+        if(row.income!=income || row.refundOf!=null || row.memo.isBlank()) continue
+        if(exact==null && row.memo==item) exact=row.category
+        if(partial==null && item.contains(row.memo)) partial=row.category
+    }
+    if(exact!=null) return exact
+    known[item]?.takeIf { it in options }?.let { return it }
+    // 手動掃描取最長規則鍵，取代 filter＋maxByOrNull 的中間清單配置。
+    var bestKey:String?=null
+    var bestValue:String?=null
+    for((k,v) in rules) {
+        if(!k.startsWith(prefix) || !item.contains(k.drop(1))) continue
+        if(bestKey==null || k.length>bestKey.length) { bestKey=k; bestValue=v }
+    }
+    if(bestValue!=null) return bestValue
+    if(partial!=null) return partial
+    for((k,v) in known) if(v in options && item.contains(k)) return v
+    return ""
 }
 
 // 單遍共用：出現順序的分類清單＋每類計數，categories() 與 frequentCategories() 共享。

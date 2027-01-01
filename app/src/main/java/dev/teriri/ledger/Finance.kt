@@ -116,8 +116,12 @@ fun Book.budget(day:LocalDate):Long? {
 
 fun Book.due(from:LocalDate,through:LocalDate):List<Due> {
     val pending=finance.waiting.keys.groupBy { it.substringBefore('@') }
+    // ISO 日期字串的字典序即時間序；先以字串範圍過濾再解析，避免解析範圍外日期。
+    val fromStr=from.toString()
+    val throughStr=through.toString()
     return finance.plans.filterNot { it.cancelled }.flatMap { plan ->
-        val waits=pending[plan.id].orEmpty().asSequence().map { LocalDate.parse(it.substringAfter('@')) }.filter { it in from..through }
+        val waits=pending[plan.id].orEmpty().asSequence().map { it.substringAfter('@') }
+            .filter { it in fromStr..throughStr }.map { LocalDate.parse(it) }.toList()
         (plan.dates(from,through)+waits).distinct().map { Due(plan,it) }.filter { it.key !in finance.handled }.toList()
     }.sortedWith(compareBy<Due> { it.date }.thenByDescending { it.rule.income })
 }
@@ -136,7 +140,11 @@ internal fun Book.reservedByCategory(day:LocalDate):Map<String,Long> {
     val plans=finance.plans.associateBy { it.id }
     val firstStr=first.toString()
     for(k in finance.waiting.keys)
-        if(k !in finance.handled && k.substringAfter('@')<firstStr) plans[k.substringBefore('@')]?.let(::reserve)
+        if(k !in finance.handled) {
+            // 單次 indexOf 掃描取代 substringAfter＋substringBefore 的兩趟走訪。
+            val at=k.indexOf('@')
+            if(k.substring(at+1)<firstStr) plans[k.substring(0,at)]?.let(::reserve)
+        }
     return totals
 }
 
