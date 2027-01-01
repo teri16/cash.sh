@@ -35,6 +35,9 @@ fun RecurringOverview(vm:CashModel,b:Book) {
 }
 
 private val cycles=linkedMapOf("month" to "每月","week" to "每週","year" to "每年","day" to "每日","once" to "單次")
+// 週期選項與反查表只建一次：不再每次重複製清單，點擊反查也降為 O(1)。
+private val cycleValues=cycles.values.toList()
+private val cycleKeys=cycles.entries.associate { it.value to it.key }
 
 fun Schedule.frequency()=if(step==1) cycles.getValue(unit) else "每 "+step+" "+cycles.getValue(unit).removePrefix("每")
 
@@ -134,7 +137,7 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
     Label((if(income) "收入" else "支出")+" · "+cycles[unit]+
         (if(unit!="once" && interval!="1") " × "+interval else "")+
         (if(auto && price.trim()!="?") " · 自動入帳" else " · 手動確認"),blue)
-    Chips(cycles.values.toList()) { v -> unit=cycles.entries.first { it.value==v }.key }
+    Chips(cycleValues) { v -> unit=cycleKeys.getValue(v) }
     Chips(listOf(if(auto) "Manual" else "Auto",if(income) "Expense" else "Income")) {
         when(it) { "Auto" -> auto=true; "Manual" -> auto=false; else -> { income=!income; category="" } }
     }

@@ -229,7 +229,9 @@ fun Book.pay(due:Due,amount:Long?,skip:Boolean=false):Book {
 }
 
 fun Book.refund(row:Entry,value:Long,day:LocalDate):Entry {
-    checkInput(!row.income && value>0 && value<=row.amount-entries.filter { it.refundOf==row.id }.sumOf { it.amount },
+    // 退款上限單遍累加，不再 filter＋sumOf 兩趟掃描。
+    val refunded=entries.sumOf { if(it.refundOf==row.id) it.amount else 0L }
+    checkInput(!row.income && value>0 && value<=row.amount-refunded,
         "退款不得超過剩餘支出")
     return Entry(row.item,value,true,row.category,value.toString(),"退款",day.atTime(LocalTime.now()).toString(),
         settings.ledgerId,refundOf=row.id,recurring=row.recurring)

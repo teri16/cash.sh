@@ -176,8 +176,9 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
                 val byMonth=rows.groupBy { it.date.substring(5,7).toInt() }
                 for(m in 1..span.end.monthValue) {
                     val monthly=byMonth[m].orEmpty()
-                    val income=monthly.sumOf(Entry::netIncome)
-                    val out=monthly.sumOf(Entry::netExpense)
+                    var income=0L
+                    var out=0L
+                    for(e in monthly) { income+=e.netIncome; out+=e.netExpense }
                     lines.add("$m 月  "+income.money()+"/"+out.money()+"/"+(income-out).money())
                 }
             }

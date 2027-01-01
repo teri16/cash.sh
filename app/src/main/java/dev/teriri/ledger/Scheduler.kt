@@ -40,7 +40,10 @@ fun LedgerDb.processDue(context:Context,background:Boolean=false,onLoaded:(Book)
         val day=current.finance.today()
         val month=YearMonth.from(day).toString()
         val monthly=!background && (day.dayOfMonth==1 || current.finance.lastReport.isNotBlank()) && current.finance.lastReport!=month
-        val spent=if(current.finance.noSpend.isEmpty()) emptySet() else current.entries.filter { !it.income && !it.recurring }.map { it.date }.toSet()
+        // 無消費標記日期單遍收集，不再 filter＋map＋toSet 三次遍歷。
+        val spent:Set<String> =if(current.finance.noSpend.isEmpty()) emptySet() else hashSetOf<String>().apply {
+            for(e in current.entries) if(!e.income && !e.recurring) add(e.date)
+        }
         val settled=current.copy(finance=current.finance.copy(noSpend=current.finance.noSpend-spent)).settle(day)
         if(monthly) {
             notices.add("── 上月摘要")

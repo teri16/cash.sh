@@ -139,6 +139,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val assetValue=holdings.net(summary.assets).money()
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = vm.rows
+    val rowTotal=remember(rows) { rows.sumOf { it.delta } }
     val priorRows=remember(book,vm.previousIds) {
         val ids=vm.previousIds.filter(String::isNotBlank).toSet()
         if(ids.isEmpty()) emptyMap() else buildMap {
@@ -166,9 +167,10 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val density=androidx.compose.ui.platform.LocalDensity.current
     val height=androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height
     val compact=WindowInsets.ime.getBottom(density)>0 || height<with(density) { 600.dp.roundToPx() }
+    // budget() 每次重組都掃描預算表鍵；同一 (book,day) 只解析一次。
+    val budgetLimit=remember(book,vm.day) { book.budget(vm.day) }
     if(compact) {
-        val budget=book.budget(vm.day)
-        val balance=budget?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
+        val balance=budgetLimit?.let { (it-summary.expense-reserved).money() } ?: "未啟用"
         Label(assetLabel+" "+assetValue+" · 預算餘額 "+balance,mint,13,Modifier.horizontalScroll(rememberScrollState()))
         Label("本月收支餘 "+"+"+summary.income.money()+"/"+summary.expense.expenseText()+"/"+(summary.income-summary.expense).money(),ink,13,Modifier.horizontalScroll(rememberScrollState()))
     } else {
@@ -184,14 +186,13 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             },Modifier.horizontalScroll(rememberScrollState()),style=mono,fontSize=14.sp,maxLines=1)
         }
         Column(Modifier.clickable { vm.submit("budget") }) {
-            val budget = book.budget(vm.day)
-            if (budget == null) PairLine("每月預算","未啟用 · 設定",blue)
+            if (budgetLimit == null) PairLine("每月預算","未啟用 · 設定",blue)
             else {
-                val usage = (summary.expense+reserved).toDouble()/budget
+                val usage = (summary.expense+reserved).toDouble()/budgetLimit
                 if(reserved>0) PairLine("定期預留",reserved.money(),muted)
                 val used = (usage * 16).toInt().coerceIn(0,16)
                 val tint = when { usage >= 1 -> coral; usage >= .7 -> amber; else -> mint }
-                PairLine("預算餘額",(budget-summary.expense-reserved).money(),tint)
+                PairLine("預算餘額",(budgetLimit-summary.expense-reserved).money(),tint)
                 Label("["+"#".repeat(used)+"-".repeat(16-used)+"] "+
                     (if (usage > 1) "超支 " else "已使用 ") +
                     String.format(Locale.TAIWAN,"%.1f%%",usage*100), tint,13)
@@ -243,7 +244,7 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                 TransactionLine(i+1,e,vm.filter!="ls" && vm.filter!="ls today",
                     Modifier.clickable(enabled=!vm.busy) { vm.edit(e) })
             }
-            item { PairLine("共 ${rows.size} 筆","合計 "+rows.sumOf { it.delta }.money(),muted) }
+            item { PairLine("共 ${rows.size} 筆","合計 "+rowTotal.money(),muted) }
         }
         items(vm.messages) { line ->
             val cmd=line.startsWith("❯ ")

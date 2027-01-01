@@ -88,7 +88,9 @@ internal fun BudgetPlan(vm:CashModel,book:Book) {
     Field("每月上限（0 停用）",cap,true) { cap=it }
     Button(enabled=!vm.busy && category.isNotBlank() && cap.toLongOrNull() in 0L..MAX_AMOUNT,
         onClick={vm.setCap(category.trim(),cap.toLong())}) { Text("Save limit") }
-    f.categoryCaps.entries.sortedBy { (name,max) -> max-(state.used[name] ?: 0L) }.forEach { (name,max) ->
+    // 排序清單只在分類上限或用量變動時重排，不再每次重組都排序。
+    val caps=remember(f.categoryCaps,state) { f.categoryCaps.entries.sortedBy { (name,max) -> max-(state.used[name] ?: 0L) } }
+    caps.forEach { (name,max) ->
         val amount=state.used[name] ?: 0L
         val pending=state.reservedByCategory[name] ?: 0L
         val status=if(amount>max) "超支 "+(amount-max).money() else "可用 "+(max-amount).money()
