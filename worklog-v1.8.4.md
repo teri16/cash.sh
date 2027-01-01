@@ -224,6 +224,21 @@
 - `FavoritePanel.kt`：模式與色板選項清單 hoist 為頂層常數，面板重組不再配置。
 - 此變更以 versionCode 54 / versionName 1.8.25 發布（功能 commit `0401e84`、bump commit `43e650f`、tag `v1.8.25`），91 項單元測試、7 項模擬器測試通過，v1.8.24 原地升級驗證資產保留。
 
+## 發布後追加二十二（重組熱點與磁碟 I/O 快取批次，對應 v1.9.0）。
+
+- `Panels.kt`：匯出格式與按鈕標籤 hoist 為頂層常數；報表頭、Export 標籤、收支旗標兩態標籤、新備註分類檢查與確認覆蓋快照／投資組合／覆蓋摘要改 `remember`，按鍵重組不再重新串接或全表掃描。
+- `Integration.kt`：到期通知標籤清單 hoist 為常數。
+- `Vault.kt`：分頁 chips 與合併順序 hoist；VaultPanel 版本清單、日期格式化與還原前快照偵測移入 `LaunchedEffect(vm.busy)`，欄位按鍵重組不再 hit disk 或重建 DateFormat；外部資料夾名稱解析改 `remember(external)`。
+- `SchedulePanel.kt`：PlanForm 摘要 Label 改 `remember(auto,price,unit,interval,income)`，chips 改 `remember(auto,income)`。
+- `SettingsHub.kt`：版本標籤 hoist；主題反查改 `remember(p.palette)`；搜尋比對改逐欄短路；資產校正餘額字串改 `remember(b)`；收入 chips 與條目／排序鍵改 `remember`。
+- `Finance.kt`：預設警告門檻清單 hoist 為頂層常數，構造不再配置。
+- `Shortcuts.kt`：預設按鍵字串 hoist；指令歷史列字串改 `remember(hits)`，重組不再逐列重串接。
+- `DrivePanel.kt`：雲端狀態與驗證時間字串改 `remember(settings)`；版本列與標籤改 `remember(versions,limit)`，密碼欄按鍵不再重新格式化。
+- `Portfolio.kt`：分頁列與標籤字串改 `remember(rows,page)`。
+- `BudgetPlan.kt`：摘要字串改 `remember(state,limit,goal)`；分類上限排序與列字串合併為單一 `remember`。
+- `MainActivity.kt`：歷史列預先串接顯示字串；TransactionLine 列號、日期與分類字串改 `remember`，縮放或忙碌狀態重組不再重新截串。
+- 此變更以 versionCode 55 / versionName 1.9.0 發布（功能 commit `d703adb`、bump commit `0ebc304`、tag `v1.9.0`），91 項單元測試、7 項模擬器測試通過，v1.8.25 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
