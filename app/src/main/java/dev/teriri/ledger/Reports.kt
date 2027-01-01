@@ -178,10 +178,15 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             line("日均消費",(spent.toDouble()/span.days).roundToLong())
             line("交易筆數",rows.size.toLong())
             lines.add("── "+if(category==null) "支出分類" else "備註明細")
-            costs.groupBy { if(category==null) it.category else spendingLabel(it,"無備註") }.mapValues { it.value.sumOf(Entry::netExpense) }
-                .entries.sortedByDescending { it.value }.forEach { (name,value) ->
-                    lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
-                }
+            // 單遍：分類／備註聚合一次累加，取代 groupBy＋mapValues 兩趟。
+            val perCategory=linkedMapOf<String,Long>()
+            for(c in costs) {
+                val name=if(category==null) c.category else spendingLabel(c,"無備註")
+                perCategory[name]=(perCategory[name] ?: 0L)+c.netExpense
+            }
+            perCategory.entries.sortedByDescending { it.value }.forEach { (name,value) ->
+                lines.add(name+" "+bar(value,spent)+" "+percent(value,spent)+" "+value.money())
+            }
             if(scope=="year" || reportYear.matches(scope)) {
                 lines.add("月份   收入 / 支出 / 結餘")
                 val byMonth=rows.groupBy { it.date.substring(5,7).toInt() }

@@ -211,7 +211,10 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             var factor=1f
             do {
                 val event=awaitPointerEvent()
-                if(event.changes.count { it.pressed }>=2) {
+                // 短路的雙指計數：指針事件頻繁，找到 2 指即停止掃描。
+                var pressed=0
+                for(c in event.changes) if(c.pressed && ++pressed>=2) break
+                if(pressed>=2) {
                     factor*=event.calculateZoom()
                     event.changes.forEach { it.consume() }
                 }

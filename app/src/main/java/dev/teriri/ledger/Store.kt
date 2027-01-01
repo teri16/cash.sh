@@ -199,7 +199,8 @@ abstract class LedgerDb: RoomDatabase() {
             after.all { it.id !in existing || it.id in replaced }, "資料已變更，請重新查詢")
         if(after.isNotEmpty()) {
             val learned=dao.read("rules")?.let { Json.decodeFromString<Map<String,String>>(it) }.orEmpty().toMutableMap()
-            after.filter { it.refundOf==null && it.memo.length in 1..64 }.forEach { learned[(if(it.income) "+" else "-")+it.memo]=it.category }
+            // 單遍：備註學習規則一次寫入，取代 filter＋forEach 兩趟。
+            for(e in after) if(e.refundOf==null && e.memo.length in 1..64) learned[(if(e.income) "+" else "-")+e.memo]=e.category
             dao.write(TerminalRecord("rules",Json.encodeToString(learned)))
         }
         dao.forgetRedo()

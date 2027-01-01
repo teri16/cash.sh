@@ -218,7 +218,10 @@ fun Book.settle(day:LocalDate):Posting {
         }
     }
     if(posted.isEmpty() && pending.isEmpty()) return Posting(this,emptyList(),emptyList())
-    val next=copy(entries=if(posted.isEmpty()) entries else entries+posted,finance=finance.copy(waiting=waiting,handled=handled,noSpend=finance.noSpend-posted.filter { !it.income && !it.recurring }.map { it.date }))
+    // 單遍收集非定期支出日期；以 hashSet 相減避免 removeAll 對 List 的 O(n×m) contains。
+    val spendDays=hashSetOf<String>()
+    for(p in posted) if(!p.income && !p.recurring) spendDays+=p.date
+    val next=copy(entries=if(posted.isEmpty()) entries else entries+posted,finance=finance.copy(waiting=waiting,handled=handled,noSpend=finance.noSpend-spendDays))
     return Posting(next,posted,pending)
 }
 

@@ -52,11 +52,15 @@ fun SchedulePanel(vm:CashModel,b:Book) {
     }
     val totals=remember(b,vm.day) {
         val month=vm.day.toString().take(7)
-        val paid=b.entries.filter { it.recurring && it.date.startsWith(month) }.sumOf { it.netExpense }
+        // 單遍：本月已扣金額一次累加。
+        var paid=0L
+        for(e in b.entries) if(e.recurring && e.date.startsWith(month)) paid+=e.netExpense
         val pending=b.due(vm.day.withDayOfMonth(1),vm.day.withDayOfMonth(vm.day.lengthOfMonth()))
             .filter { !it.rule.income && it.rule.unit!="once" }
-        val fixed=pending.sumOf { it.rule.amount ?: 0L }
-        val unknown=pending.count { it.rule.amount==null }
+        // 單遍：待定金額與浮動筆數同時累加。
+        var fixed=0L
+        var unknown=0
+        for(d in pending) { val a=d.rule.amount; if(a==null) unknown++ else fixed+=a }
         val reserved=b.reserved(vm.day)
         "本月已扣 "+paid.money()+" · 待扣 "+fixed.money()+
             (if(unknown>0) " · 浮動 $unknown 筆" else "")+
