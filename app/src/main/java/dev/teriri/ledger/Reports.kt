@@ -163,7 +163,10 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             val values=linkedMapOf<String,Long>()
             var date=span.start
             checkInput(ChronoUnit.MONTHS.between(YearMonth.from(date),YearMonth.from(span.end))<1200,"請選擇 100 年內的區間")
-            val totals=rows.groupBy { it.date.take(if(daily) 10 else 7) }.mapValues { it.value.sumOf(Entry::netExpense) }
+            // 單遍：趨勢桶累加支出，取代 groupBy＋mapValues 兩趟與每桶清單配置。
+            val totals=linkedMapOf<String,Long>()
+            val keyLen=if(daily) 10 else 7
+            for(r in rows) { val k=r.date.take(keyLen); totals[k]=(totals[k] ?: 0L)+r.netExpense }
             while(date<=span.end) {
                 val k=if(daily) date.toString() else YearMonth.from(date).toString()
                 values[k]=totals[k] ?: 0L

@@ -52,7 +52,8 @@ data class Schedule(
             offset+=step
         }
     }
-    val memo get()=listOf(item.takeUnless { it==category }.orEmpty(),note).filter(String::isNotBlank).distinct().joinToString(" · ")
+    // memo 每次存取都重建清單並 filter＋distinct＋join；同一排程實體只算一次。
+    val memo by lazy { listOf(item.takeUnless { it==category }.orEmpty(),note).filter(String::isNotBlank).distinct().joinToString(" · ") }
     fun text() = memo.ifBlank { category }+"  "+(if(income) "+" else "−")+(amount?.money() ?: "?")
 }
 

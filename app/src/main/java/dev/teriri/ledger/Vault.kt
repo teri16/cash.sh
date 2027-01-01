@@ -176,9 +176,12 @@ fun MergePanel(vm:CashModel,remote:Book,safety:String?,valid:Boolean) {
     }
     Label("新增 $additions 筆 · 衝突 ${conflicts.size} 筆",mint)
     if(remote.finance.valuations.isNotEmpty()) {
-        val byKey=local.finance.valuations.associateBy { it.key }
-        val added=remote.finance.valuations.count { it.key !in byKey }
-        val changed=remote.finance.valuations.filter { it.key in byKey && byKey[it.key]!=it }
+        // 估值比對只在 remote／local 變動時重算，開關切換不再重複掃描。
+        val (byKey,added,changed)=remember(remote,local) {
+            val m=local.finance.valuations.associateBy { it.key }
+            Triple(m,remote.finance.valuations.count { it.key !in m },
+                remote.finance.valuations.filter { it.key in m && m[it.key]!=it })
+        }
         Label("估值新增 $added 筆 · 同日衝突 ${changed.size} 筆，餘額採最新日期",amber,13)
         changed.take(10).forEach { Label(it.date+" "+it.type+" "+it.name+" 手機 "+byKey.getValue(it.key).amount.money()+" / 備份 "+it.amount.money(),muted,13) }
     }

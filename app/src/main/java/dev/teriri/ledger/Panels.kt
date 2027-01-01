@@ -94,7 +94,9 @@ fun Panels(vm:CashModel) {
                         val lines=remember(vm.book,vm.reportCommand,vm.day) {
                             requireNotNull(vm.book).report(vm.reportCommand,vm.day).lines
                         }
-                        lines.chunked(40).forEach { Label(it.joinToString("\n"),size=13) }
+                        // 分頁字串只在報表行變動時重切，面板重組不再重複 chunked＋joinToString。
+                        val chunks=remember(lines) { lines.chunked(40).map { it.joinToString("\n") } }
+                        chunks.forEach { Label(it,size=13) }
                     }
                     "常用分類與備註" -> FavoritePanel(vm,requireNotNull(vm.book))
                     "統計分析" -> StatPanel(vm,requireNotNull(vm.book))
