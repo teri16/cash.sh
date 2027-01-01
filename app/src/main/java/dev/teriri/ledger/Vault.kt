@@ -53,6 +53,8 @@ private val mergeOrder=listOf(false,true)
 private val includeOnLabel="已選擇還原已刪除交易 · 改為排除"
 private val includeOffLabel="預設排除 · 改為還原已刪除交易"
 private val mergeLabels=listOf("合併 · 交易、定期、估值及校正衝突採用手機","合併 · 交易、定期、估值及校正衝突採用備份")
+// 外部資料夾按鈕兩態標籤只建一次。
+private val externalLabels=listOf("另存至指定資料夾","變更外部資料夾")
 
 fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty()
     .filter { versionFile.matches(it.name) }.sortedByDescending { it.name }
@@ -145,7 +147,7 @@ fun VaultPanel(vm:CashModel) {
         } catch(_:Exception) { vm.error="無法保留該資料夾的讀寫權限" }
     }
     Label(ctx.privacy.getString("mirrorStatus","").orEmpty(),muted,13)
-    TextButton(onClick={picker.launch(null)}) { Text(if(external==null) "另存至指定資料夾" else "變更外部資料夾") }
+    TextButton(onClick={picker.launch(null)}) { Text(externalLabels[if(external==null) 0 else 1]) }
     if(external!=null) {
         // 外部資料夾名稱只在 URI 變動時重新解析。
         val externalName=remember(external) { external.orEmpty().toUri().lastPathSegment.orEmpty() }

@@ -28,7 +28,7 @@ fun RecurringOverview(vm:CashModel,b:Book) {
             .map { it+"   " }
     }
     Row(Modifier.fillMaxWidth().clickable { vm.submit("sub") }.padding(vertical=5.dp)) {
-        Label("定期扣款 "+(if(lines.size>1) "› " else " "),blue,14)
+        Label(remember(lines) { "定期扣款 "+(if(lines.size>1) "› " else " ") },blue,14)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             if(lines.isEmpty()) Label("尚無扣款 · sub",muted,14)
             lines.forEach { Label(it,if(it.startsWith("待")) amber else ink,14) }
@@ -46,6 +46,9 @@ private val statModes=linkedMapOf("分類" to "cat","同期比較" to "compare",
 private val statFirstKeys=statModes.keys.take(3)
 private val statRestKeys=statModes.keys.drop(3)
 private val statDateChips=listOf("開始日","結束日","重設")
+// 進階設定按鈕兩態標籤只建一次；表單按鍵不再串接。
+private val advancedOnLabel="收合進階設定"
+private val advancedOffLabel="進階設定 · 週期、結束日與提醒"
 // 排程列快照：欄位按鍵重組時直接重用，不再逐列 text()／frequency() 串接或 buildList。
 private data class PlanRow(val title:String,val sub:String,val status:String,val actions:List<String>,val pending:Boolean)
 
@@ -175,7 +178,7 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
     Chips(remember(auto,income) { listOf(if(auto) "Manual" else "Auto",if(income) "Expense" else "Income") }) {
         when(it) { "Auto" -> auto=true; "Manual" -> auto=false; else -> { income=!income; category="" } }
     }
-    TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "收合進階設定" else "進階設定 · 週期、結束日與提醒") }
+    TextButton(onClick={advanced=!advanced}) { Text(if(advanced) advancedOnLabel else advancedOffLabel) }
     if(advanced) {
         if(unit!="once") {
             Field("間隔（1–365 個週期）",interval,true) { interval=it.take(3) }
@@ -183,7 +186,7 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
                 val current=end ?: maxOf(vm.day,date)
                 DatePickerDialog(host,{ _,y,m,d -> end=LocalDate.of(y,m+1,d) },
                     current.year,current.monthValue-1,current.dayOfMonth).show()
-            }) { Text("結束日  "+(end?.toString() ?: "不限")) }
+            }) { Text(remember(end) { "結束日  "+(end?.toString() ?: "不限") }) }
             if(end!=null) TextButton(onClick={ end=null }) { Text("清除結束日") }
         }
         Field("提前提醒天數（0–365）",lead,true) { lead=it.take(3) }

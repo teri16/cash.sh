@@ -116,7 +116,7 @@ fun DrivePanel(vm:CashModel) {
             }.addOnFailureListener { if(scope.isActive) fail(it) }
               .addOnCanceledListener { authorizing=false }
         } catch(e:Exception){ fail(e) }
-    }) { Text(if(settings.account.isBlank()) "連結 Google Drive" else "授權並重新整理") }
+    }) { Text(remember(settings.account) { if(settings.account.isBlank()) "連結 Google Drive" else "授權並重新整理" }) }
     if(!ready) LinearProgressIndicator()
     if(vm.error.isNotBlank()) Label(vm.error,coral,13)
     if(status.isNotBlank()) Label(status,mint,14)

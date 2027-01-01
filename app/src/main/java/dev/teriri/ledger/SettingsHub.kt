@@ -13,6 +13,12 @@ import androidx.compose.ui.unit.dp
 private data class SettingLink(val section:String,val title:String,val value:String,val key:String,val target:String)
 // 版本標籤只建一次；hub 重組不再串接。
 private val versionLabel="cash.sh  v"+BuildConfig.VERSION_NAME+" · TWD"
+// 規則／別名面板的移除切換與提交按鈕標籤只建一次。
+private val removingLabels=listOf("改為新增或更新","改為移除")
+private val saveLabels=listOf("Save","Remove")
+// 收支切換與欄位標題只建一次；數值欄按鍵不再串接。
+private val incomeChips=listOf(listOf("● 支出","收入"),listOf("支出","● 收入"))
+private val ruleTitleLabels=listOf(listOf("備註","分類"),listOf("分類名稱","替代名稱（留白即新增）"),listOf("別名","展開指令"))
 
 @Composable
 fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
@@ -167,7 +173,7 @@ fun SettingForm(vm:CashModel,b:Book) {
             val alias=vm.panel=="指令別名"
             // 收支切換按鈕與規則／別名條目只在相關狀態變動時重建；
             // 數值欄按鍵不再重新配置清單、過濾或排序。
-            if(!alias) Chips(remember(income) { listOf(if(income) "支出" else "● 支出",if(income) "● 收入" else "收入") }) { income=it.endsWith("收入") }
+            if(!alias) Chips(incomeChips[if(income) 1 else 0]) { income=it.endsWith("收入") }
             val prefix=if(income) "+" else "-"
             if(category) Chips(remember(b,income) { b.categories(income) }) { value=it }
             else {
@@ -176,10 +182,11 @@ fun SettingForm(vm:CashModel,b:Book) {
                     e to e.keys.sorted()
                 }
                 Chips(sortedKeys) { value=it; second=entries[it].orEmpty() }
-                TextButton(onClick={removing=!removing}) { Text(if(removing) "改為新增或更新" else "改為移除") }
+                TextButton(onClick={removing=!removing}) { Text(removingLabels[if(removing) 1 else 0]) }
             }
-            Field(if(category) "分類名稱" else if(alias) "別名" else "備註",value){value=it}
-            if(!removing) Field(if(category) "替代名稱（留白即新增）" else if(alias) "展開指令" else "分類",second){second=it}
+            val mode=when { category -> 1; alias -> 2; else -> 0 }
+            Field(ruleTitleLabels[mode][0],value){value=it}
+            if(!removing) Field(ruleTitleLabels[mode][1],second){second=it}
         }
     }
     Button(enabled=!vm.busy && value.isNotBlank(),onClick={
@@ -199,5 +206,5 @@ fun SettingForm(vm:CashModel,b:Book) {
             }
             "指令別名" -> save(if(removing) "unalias $v" else "alias $v $other",single && (removing || other.isNotBlank()))
         }
-    }) { Text(if(removing) "Remove" else "Save") }
+    }) { Text(saveLabels[if(removing) 1 else 0]) }
 }

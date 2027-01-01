@@ -19,6 +19,12 @@ fun Context.route(key:String)=Intent(this,MainActivity::class.java).setAction("c
 internal val clockInput = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
 // 到期通知細項標籤只建一次；AndroidPanel 重組不再配置。
 private val detailLabels=listOf("隱藏","備註","備註及金額")
+// 開關按鈕標籤只建一次；Time 欄按鍵重組不再串接。
+private val alwaysLabels=listOf("尚未記帳才提醒","每天提醒")
+private val pinLabels=listOf("常駐通知：關","常駐通知：開")
+private val reminderLabels=detailLabels.map { "到期通知："+it }
+private val amountsLabels=listOf("小工具金額：隱藏","小工具金額：未啟用安全鎖時顯示")
+private val againLabels=listOf("快速記帳後：關閉","快速記帳後：繼續")
 
 // Notification channels are immutable once created; register both once per process.
 @Volatile private var noticeChannels=false
@@ -128,11 +134,11 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
     var detail by remember { mutableIntStateOf(p.getInt("detail",1)) }
     Field("每日提醒 HH:mm（留白停用）",time){time=it}
     Label("背景提醒依系統排程，可能延遲。",muted,13)
-    TextButton(onClick={always=!always}) { Text(if(always) "每天提醒" else "尚未記帳才提醒") }
-    TextButton(onClick={pin=!pin}) { Text("常駐通知："+if(pin) "開" else "關") }
-    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+detailLabels[detail]) }
-    TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
-    TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
+    TextButton(onClick={always=!always}) { Text(alwaysLabels[if(always) 1 else 0]) }
+    TextButton(onClick={pin=!pin}) { Text(pinLabels[if(pin) 1 else 0]) }
+    TextButton(onClick={detail=(detail+1)%3}) { Text(reminderLabels[detail]) }
+    TextButton(onClick={amounts=!amounts}) { Text(amountsLabels[if(amounts) 1 else 0]) }
+    TextButton(onClick={again=!again}) { Text(againLabels[if(again) 1 else 0]) }
     Button(enabled=time.isEmpty() || time.matches(clockInput),onClick={
         p.edit { putString("daily",time).putBoolean("always",always).putBoolean("pinNotice",pin)
             .putInt("detail",detail).putBoolean("again",again).putBoolean("amounts",amounts) }

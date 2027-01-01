@@ -20,6 +20,13 @@ private val reportButtons=reportFormats.map { it to it.uppercase() }
 // 收支切換按鈕標籤兩種狀態只建一次；Editor 按鍵重組不再串接。
 private val flagLabelsOff=listOf("● 支出","○ 收入")
 private val flagLabelsOn=listOf("○ 支出","● 收入")
+// 加密與快照開關的兩態標籤只建一次；密碼欄按鍵不再串接。
+private val encryptOnLabel="檔案加密：開"
+private val encryptOffLabel="檔案加密：關"
+private val snapshotOnLabel="先保留本機快照：開"
+private val snapshotOffLabel="先保留本機快照：關"
+// 建立帳本模式按鈕兩態標籤只建一次。
+private val fullModeLabels=listOf(listOf("● Quick","Full"),listOf("Quick","● Full"))
 
 @Composable
 fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
@@ -51,8 +58,8 @@ fun Setup(vm:CashModel) {
         Label("❯ init",blue,18)
         Label("建立本機帳本",size=23)
         Row {
-            TextButton(onClick={full=false}) { Text(if(full) "Quick" else "● Quick") }
-            TextButton(onClick={full=true}) { Text(if(full) "● Full" else "Full") }
+            TextButton(onClick={full=false}) { Text(fullModeLabels[if(full) 1 else 0][0]) }
+            TextButton(onClick={full=true}) { Text(fullModeLabels[if(full) 1 else 0][1]) }
         }
         Label("TWD · 金額以整元記錄。收入請在金額前加 +。",muted,14)
         Field("初始資產（可為 0）",opening,true) { opening=it }
@@ -62,7 +69,7 @@ fun Setup(vm:CashModel) {
             Label("完整設定 · 分類與外觀")
             Field("支出分類，以空格分隔",categories) { categories=it }
             Chips(themeNames) { theme=it }
-            Label("主題 · "+theme)
+            Label(remember(theme) { "主題 · "+theme })
         }
         Label("早餐 50   +45000 薪水   = 1000/3",blue,13)
         if(vm.error.isNotEmpty()) Label(vm.error,coral)
@@ -99,7 +106,7 @@ fun Panels(vm:CashModel) {
         vm.quickActive=false
     }
     AlertDialog(onDismissRequest={ if(!vm.busy) close() },
-        title={ Label("❯ "+vm.panel,blue,18) },
+        title={ Label(remember(vm.panel) { "❯ "+vm.panel },blue,18) },
         text={
             Column(Modifier.verticalScroll(key(vm.panel) { rememberScrollState() }),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 when(vm.panel) {
@@ -165,16 +172,19 @@ fun Panels(vm:CashModel) {
                         if(vm.book!=null) TextButton(onClick={vm.panel="自動備份"}) { Text("自動備份與版本") }
                         TextButton(onClick={vm.panel="Google Drive"}) { Text("Google Drive 備份與還原") }
                         val export = vm.panel=="本地備份"
-                        TextButton(onClick={encrypted=!encrypted}) { Text("檔案加密："+if(encrypted) "開" else "關") }
+                        TextButton(onClick={encrypted=!encrypted}) { Text(if(encrypted) encryptOnLabel else encryptOffLabel) }
                         if(!encrypted) Label("明文 JSON 會公開全部帳目，請只使用可信任的位置與檔案。",coral)
                         else {
-                        Label(if(export) "加密保存帳本、交易與預算。請妥善保管密碼，遺失後無法還原。" else "請輸入備份密碼，選擇 .ledger 檔案後會先顯示預覽。",muted,14)
+                        // 說明與儲存按鈕標籤只在備份模式或加密狀態變動時重建。
+                        val helpLabel=remember(export) { if(export) "加密保存帳本、交易與預算。請妥善保管密碼，遺失後無法還原。" else "請輸入備份密碼，選擇 .ledger 檔案後會先顯示預覽。" }
+                        Label(helpLabel,muted,14)
                         Field("備份密碼（至少 8 字元）",password,secret=true) { password=it }
                         if(export) Field("再次輸入密碼",repeat,secret=true) { repeat=it }
                         }
+                        val saveLabel=remember(export,encrypted) { if(!export) "選擇備份檔" else if(encrypted) "儲存加密備份" else "確認儲存明文" }
                         Button(enabled=!vm.busy && (!encrypted || password.length>=8 && (!export || password==repeat)),
                             onClick={ if(export) create.launch("cash-"+vm.day+if(encrypted) ".ledger" else ".json") else pick.launch(arrayOf("*/*")) }) {
-                            Text(if(!export) "選擇備份檔" else if(encrypted) "儲存加密備份" else "確認儲存明文")
+                            Text(saveLabel)
                         }
                     }
                     "確認覆蓋" -> {
@@ -189,7 +199,7 @@ fun Panels(vm:CashModel) {
                         var snapshotOn by remember { mutableStateOf(false) }
                         var key by remember { mutableStateOf("") }
                         var again by remember { mutableStateOf("") }
-                        if(vm.book!=null) TextButton(onClick={snapshotOn=!snapshotOn}) { Text("先保留本機快照："+if(snapshotOn) "開" else "關") }
+                        if(vm.book!=null) TextButton(onClick={snapshotOn=!snapshotOn}) { Text(if(snapshotOn) snapshotOnLabel else snapshotOffLabel) }
                         if(snapshotOn) {
                             Label("將取代上次快照，可從設定的本機自動備份開啟。",muted,13)
                             Field("快照密碼（至少 8 字元）",key,secret=true){key=it}
