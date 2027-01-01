@@ -159,6 +159,14 @@
 - `Finance.kt`：`replacePlan` 的排程 id 前綴提出迴圈（原本逐 key 重複串接 `id+"@"`），`handled` 掃描單遍收集已處理日期，carryover 迴圈改單遍 for。
 - 此變更以 versionCode 45 / versionName 1.8.16 發布（功能 commit `66fd85e`、bump commit `c9b19ca`、tag `v1.8.16`），91 項單元測試、7 項模擬器測試通過，v1.8.15 原地升級驗證資產保留。
 
+## 發布後追加十三（MergePanel 估值比對 memoize、報表分頁快取、排程 memo lazy、趨勢單遍，對應 v1.8.17）。
+
+- `Vault.kt`：合併預覽面板的估值新增與衝突比對改 `remember(remote,local)`，開關切換不再重複掃描估值清單。
+- `Panels.kt`：完整報表分頁字串 `chunked(40)+joinToString` 改 `remember(lines)`，面板重組不再重複切頁。
+- `Finance.kt`：`Schedule.memo` 由每次存取重建清單並 filter＋distinct＋join，改為 `by lazy`，同一排程實體只算一次。
+- `Reports.kt`：`stat trend` 趨勢桶累加改單遍 `linkedMapOf`，取代 `groupBy+mapValues` 兩趟與每桶清單配置。
+- 此變更以 versionCode 46 / versionName 1.8.17 發布（功能 commit `e3a5cf3`、bump commit `cd79041`、tag `v1.8.17`），91 項單元測試、7 項模擬器測試通過，v1.8.16 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
