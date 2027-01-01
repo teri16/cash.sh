@@ -133,6 +133,15 @@
 - `DeviceTest.kt`：新增 `@Before` 以 UiAutomation shell 預授 `POST_NOTIFICATIONS`。乾淨安裝會重置 runtime 權限，原本點「確認排程」的 Confirm 會彈出系統授權框蓋住 Activity，與 `waitText` 輪詢形成競態（模擬器上重現 2/2 失敗）；預授後授權框不再出現，測試穩定。
 - 此變更以 versionCode 42 / versionName 1.8.13 發布（功能 commit `cf17b1f`、bump commit `9970c85`、測試 commit `cc2b3c2`、tag `v1.8.13`），91 項單元測試、7 項模擬器測試通過，v1.8.12 原地升級驗證資產保留。
 
+## 發布後追加十（stat 單遍彙總、Due key 快取、waiting 單遍掃描，對應 v1.8.14）。
+
+- `Reports.kt`：stat 摘要的收入、支出、定期支出與非零支出清單以單遍迴圈同時累加，取代 `sumOf`＋`filter` 四趟遍歷；compare 模式的前期收入、支出與分類差額亦單遍累加，取代三趟。
+- `Finance.kt`：`Due.key` 由計算屬性改為建構時串接，`due()` 過濾、`outstanding()` 與結算路徑重複讀取 `it.key` 不再每次重新組字串。
+- `Finance.kt`：`reservedByCategory` 的 `first.toString()` 提出迴圈，waiting 掃描改單遍 for-loop，取代 filter＋forEach 兩段。
+- `Finance.kt`：`budget()` 的 `YearMonth.from(day).toString()` 提出 filter lambda，月份字串不再逐 key 重複串接。
+- `Portfolio.kt`：投資市值與未償負債單遍累加，取代兩趟 `sumOf`。
+- 此變更以 versionCode 43 / versionName 1.8.14 發布（功能 commit `d02832a`、bump commit `8584280`、tag `v1.8.14`），91 項單元測試、7 項模擬器測試通過，v1.8.13 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
