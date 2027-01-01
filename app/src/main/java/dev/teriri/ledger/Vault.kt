@@ -49,6 +49,10 @@ private val versionFile=Regex("[0-9]+[.]ledger")
 // 分頁按鈕與合併順序只建一次；MergePanel 重組不再配置。
 private val pageChips=listOf("Prev","Next")
 private val mergeOrder=listOf(false,true)
+// 合併面板的切換、採用目標與確認按鈕標籤只建一次；重組不再串接。
+private val includeOnLabel="已選擇還原已刪除交易 · 改為排除"
+private val includeOffLabel="預設排除 · 改為還原已刪除交易"
+private val mergeLabels=listOf("合併 · 交易、定期、估值及校正衝突採用手機","合併 · 交易、定期、估值及校正衝突採用備份")
 
 fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty()
     .filter { versionFile.matches(it.name) }.sortedByDescending { it.name }
@@ -180,38 +184,52 @@ fun MergePanel(vm:CashModel,remote:Book,safety:String?,valid:Boolean) {
     var include by remember(remote,local) { mutableStateOf(false) }
     var reviewed by remember(remote,local) { mutableStateOf(false) }
     val additions=if(include) missing.size else missing.size-removed.size
+    // 摘要與按鈕字串只在清單、開關或頁數變動時重建；開關按鍵重組不再重新串接。
+    val removedLabel=remember(removed) { "手機已刪除或相關退款共 ${removed.size} 筆" }
+    val additionsLabel=remember(include,missing,removed,conflicts) { "新增 $additions 筆 · 衝突 ${conflicts.size} 筆" }
     Label("合併會保留手機設定並清除復原紀錄。舊版沒有刪除紀錄，請核對備份獨有交易。")
     if(removed.isNotEmpty()) {
-        Label("手機已刪除或相關退款共 ${removed.size} 筆",amber)
-        TextButton(onClick={ include=!include; reviewed=false }) { Text(if(include) "已選擇還原已刪除交易 · 改為排除" else "預設排除 · 改為還原已刪除交易") }
+        Label(removedLabel,amber)
+        TextButton(onClick={ include=!include; reviewed=false }) { Text(if(include) includeOnLabel else includeOffLabel) }
     }
-    Label("新增 $additions 筆 · 衝突 ${conflicts.size} 筆",mint)
+    Label(additionsLabel,mint)
     if(remote.finance.valuations.isNotEmpty()) {
         // 估值比對只在 remote／local 變動時重算，開關切換不再重複掃描。
-        val (byKey,added,changed)=remember(remote,local) {
+        val (_,added,changed)=remember(remote,local) {
             val m=local.finance.valuations.associateBy { it.key }
             Triple(m,remote.finance.valuations.count { it.key !in m },
                 remote.finance.valuations.filter { it.key in m && m[it.key]!=it })
         }
-        Label("估值新增 $added 筆 · 同日衝突 ${changed.size} 筆，餘額採最新日期",amber,13)
-        changed.take(10).forEach { Label(it.date+" "+it.type+" "+it.name+" 手機 "+byKey.getValue(it.key).amount.money()+" / 備份 "+it.amount.money(),muted,13) }
+        val valLabel=remember(added,changed.size) { "估值新增 $added 筆 · 同日衝突 ${changed.size} 筆，餘額採最新日期" }
+        Label(valLabel,amber,13)
+        // 衝突列字串只在 remote／local 變動時重串接；開關切換不再逐列 money()。
+        val valRows=remember(remote,local) {
+            val m=local.finance.valuations.associateBy { it.key }
+            remote.finance.valuations.filter { it.key in m && m[it.key]!=it }.take(10)
+                .map { it.date+" "+it.type+" "+it.name+" 手機 "+m.getValue(it.key).amount.money()+" / 備份 "+it.amount.money() }
+        }
+        valRows.forEach { Label(it,muted,13) }
     }
     if(additions>0) {
         val preview=remember(include,missing) { if(include) missing else missing-removed.toSet() }
         var page by remember(preview) { mutableIntStateOf(0) }
-        preview.drop(page*10).take(10).forEach { Label(it.date+" "+it.line(),muted,13) }
+        // 分頁列與頁碼只在清單或換頁時重建；按鍵重組不再逐列 line()。
+        val pageRows=remember(preview,page) { preview.drop(page*10).take(10).map { it.date+" "+it.line() } }
+        pageRows.forEach { Label(it,muted,13) }
         if(preview.size>10) {
-            Label("第 ${page+1} / ${(preview.size+9)/10} 頁")
+            val pageLabel=remember(page,preview.size) { "第 ${page+1} / ${(preview.size+9)/10} 頁" }
+            Label(pageLabel)
             Chips(pageChips) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,preview.lastIndex/10) }
         }
-        TextButton(onClick={ reviewed=!reviewed }) { Text(if(reviewed) "✓ 已確認新增 $additions 筆" else "確認新增 $additions 筆交易") }
+        val reviewedLabel=remember(reviewed,additions) { if(reviewed) "✓ 已確認新增 $additions 筆" else "確認新增 $additions 筆交易" }
+        TextButton(onClick={ reviewed=!reviewed }) { Text(reviewedLabel) }
     }
-    conflicts.take(20).forEach {
-        Label("手機 "+index.getValue(it.id).line()+" / 備份 "+it.line(),muted,13)
-    }
-    for(remoteFirst in mergeOrder) {
+    // 衝突列字串只在衝突清單變動時重串接；開關或按鍵重組不再逐列 line()。
+    val conflictRows=remember(conflicts,index) { conflicts.take(20).map { "手機 "+index.getValue(it.id).line()+" / 備份 "+it.line() } }
+    conflictRows.forEach { Label(it,muted,13) }
+    for((i,remoteFirst) in mergeOrder.withIndex()) {
         TextButton(enabled=!vm.busy && valid && (additions==0 || reviewed),onClick={vm.importBook(remoteFirst,safety,include)}) {
-            Text("合併 · 交易、定期、估值及校正衝突採用"+if(remoteFirst) "備份" else "手機")
+            Text(mergeLabels[i])
         }
     }
 }

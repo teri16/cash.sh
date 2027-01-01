@@ -102,19 +102,27 @@ fun CommandPanel(vm:CashModel) {
             TextButton(onClick={value=defaultKeysText}) { Text("Reset") }
         }
         "確認刪除多筆" -> {
-            Label("刪除 ${vm.toDelete.size} 筆，淨額 ${vm.toDelete.sumOf { it.delta }.money()} 元？",coral)
-            vm.toDelete.forEach { Label(it.date+" "+it.line(),size=13) }
+            // 淨額與列字串只在刪除清單變動時重建；重組不再 sumOf＋money()＋逐列 line()。
+            val (head,rows)=remember(vm.toDelete) {
+                "刪除 ${vm.toDelete.size} 筆，淨額 ${vm.toDelete.sumOf { it.delta }.money()} 元？" to
+                    vm.toDelete.map { it.date+" "+it.line() }
+            }
+            Label(head,coral)
+            rows.forEach { Label(it,size=13) }
             Button(enabled=!vm.busy,onClick=vm::confirmDelete) { Text("Delete") }
         }
         "批次記帳" -> {
             val rows=remember(vm.batchLines,vm.book,vm.day) { vm.batchLines.map { runCatching { vm.parseBatch(it) } } }
             val warnings=remember(rows,vm.book) { duplicateSources(vm.book!!.entries,rows.map { it.getOrNull() }) }
             var reviewed by remember(rows,vm.book) { mutableStateOf(false) }
+            // 欄位編號只在列數變動時重建；列字串只在解析結果變動時重串接。
+            val fieldLabels=remember(vm.batchLines.size) { (0 until vm.batchLines.size).map { n -> "第 ${n+1} 筆" } }
+            val previews=remember(rows) { rows.map { it.getOrNull()?.let { r -> r.date+"  "+r.line() } } }
             vm.batchLines.forEachIndexed { i,line ->
-                Field("第 ${i+1} 筆",line) { value -> vm.batchLines=vm.batchLines.toMutableList().apply { set(i,value) } }
+                Field(fieldLabels[i],line) { value -> vm.batchLines=vm.batchLines.toMutableList().apply { set(i,value) } }
                 val row=rows[i].getOrNull()
                 if(row!=null) {
-                    Label(row.date+"  "+row.line(),mint,13)
+                    previews[i]?.let { Label(it,mint,13) }
                     warnings[i]?.let { Label("可能重複記帳 · "+it,amber,13) }
                     if(!row.income && row.amount>vm.book!!.settings.limit) Label("超過單筆支出門檻",coral)
                 } else {

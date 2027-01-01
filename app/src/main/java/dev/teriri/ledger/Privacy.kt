@@ -21,6 +21,11 @@ val LocalHost=staticCompositionLocalOf<MainActivity> { error("缺少主畫面") 
 private val pinPattern = Regex("[0-9]{6,12}")
 // 逾時選項只建一次；面板重組不再配置。
 private val timeoutChips=listOf("Never","0","30","60","300")
+// 截圖與多工預覽開關的兩態標籤只建一次；按鍵重組不再串接。
+private val secureOn="禁止截圖與最近使用預覽：開"
+private val secureOff="禁止截圖與最近使用預覽：關"
+private val recentOn="額外隱藏多工預覽：開"
+private val recentOff="額外隱藏多工預覽：關"
 
 internal fun hashPin(pin:String,salt:ByteArray):ByteArray {
     val spec=javax.crypto.spec.PBEKeySpec(pin.toCharArray(),salt,600000,256)
@@ -63,10 +68,12 @@ fun PrivacyPanel(vm:CashModel) {
         host.drawWidgets(vm.book)
         vm.panel=""
     }
-    Label("背景自動鎖定 · "+if(timeout<0) "永不" else "$timeout 秒")
+    // 逾時標籤只在逾時變動時重建；PIN 欄按鍵不再重新串接。
+    val timeoutLabel=remember(timeout) { "背景自動鎖定 · "+if(timeout<0) "永不" else "$timeout 秒" }
+    Label(timeoutLabel)
     Chips(timeoutChips) { timeout=it.toIntOrNull() ?: -1 }
-    TextButton(onClick={secure=!secure}) { Text("禁止截圖與最近使用預覽："+if(secure) "開" else "關") }
-    if(android.os.Build.VERSION.SDK_INT>=33) TextButton(onClick={recent=!recent}) { Text("額外隱藏多工預覽："+if(recent) "開" else "關") }
+    TextButton(onClick={secure=!secure}) { Text(if(secure) secureOn else secureOff) }
+    if(android.os.Build.VERSION.SDK_INT>=33) TextButton(onClick={recent=!recent}) { Text(if(recent) recentOn else recentOff) }
     Label("遺失自訂 PIN 將無法開啟帳本，請先另存加密備份。",coral,13)
     Field("自訂 PIN（6–12 位數）",pin,secret=true){if(!busy) pin=it}
     Field("再次輸入",second,secret=true){if(!busy) second=it}

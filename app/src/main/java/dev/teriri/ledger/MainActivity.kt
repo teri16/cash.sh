@@ -213,7 +213,8 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
                             (if (usage > 1) "超支 " else "已使用 ") +
                             String.format(Locale.TAIWAN,"%.1f%%",usage*100),usage)
                 }
-                if(reserved>0) PairLine("定期預留",reserved.money(),muted)
+                val reservedText=remember(reserved) { reserved.money() }
+                if(reserved>0) PairLine("定期預留",reservedText,muted)
                 val tint = when { budgetText.third >= 1 -> coral; budgetText.third >= .7 -> amber; else -> mint }
                 PairLine("預算餘額",budgetText.first,tint)
                 Label(budgetText.second,tint,13)

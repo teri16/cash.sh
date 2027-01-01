@@ -46,6 +46,8 @@ private val statModes=linkedMapOf("分類" to "cat","同期比較" to "compare",
 private val statFirstKeys=statModes.keys.take(3)
 private val statRestKeys=statModes.keys.drop(3)
 private val statDateChips=listOf("開始日","結束日","重設")
+// 排程列快照：欄位按鍵重組時直接重用，不再逐列 text()／frequency() 串接或 buildList。
+private data class PlanRow(val title:String,val sub:String,val status:String,val actions:List<String>,val pending:Boolean)
 
 fun Schedule.frequency()=if(step==1) cycles.getValue(unit) else "每 "+step+" "+cycles.getValue(unit).removePrefix("每")
 
@@ -96,30 +98,41 @@ fun SchedulePanel(vm:CashModel,b:Book) {
         }.sortedBy { open[it.value.id]?.firstOrNull()?.date ?: LocalDate.MAX }
     }
     if(plans.isEmpty() && filter!="全部") Label("沒有符合的排程",muted)
-    plans.forEach { (i,p) ->
+    // 列字串與動作按鈕只在排程、待處理、日期或等待狀態變動時重建；
+    // 列內 Field 按鍵重組不再逐列 text()／frequency() 串接或 buildList。
+    val planRows=remember(plans,open,vm.day,b.finance.waiting) {
+        plans.map { (i,p) ->
+            val d=open[p.id]?.firstOrNull()
+            val pending=d!=null && d.date<=vm.day
+            val status=when {
+                pending -> b.finance.waiting[d?.key] ?: "待處理"
+                p.paused -> "暫停中"
+                d==null -> "已結束"
+                else -> "下次"
+            }
+            val actions=buildList {
+                if(pending) add("Pay")
+                if(d!=null) add("Skip")
+                if(!pending && (d!=null || p.paused)) add("Edit")
+                if((d!=null || p.paused) && !(pending && p.unit=="once")) add(if(p.paused) "Resume" else "Pause")
+                if(!pending) add("Remove")
+            }
+            PlanRow("#${i+1}  "+p.text(),
+                p.category+" · "+p.frequency()+(if(p.automatic && p.amount!=null) " · 自動" else " · 手動"),
+                status+" "+(d?.date?.toString() ?: p.start)+(if(p.paused && pending) " · 已暫停" else ""),
+                actions,pending)
+        }
+    }
+    plans.forEachIndexed { idx,(i,p) ->
+        val r=planRows[idx]
         val d=open[p.id]?.firstOrNull()
-        val pending=d!=null && d.date<=vm.day
-        val status=when {
-            pending -> b.finance.waiting[d?.key] ?: "待處理"
-            p.paused -> "暫停中"
-            d==null -> "已結束"
-            else -> "下次"
-        }
         Rule()
-        Label("#${i+1}  "+p.text(),if(p.income) mint else ink,17)
-        Label(p.category+" · "+p.frequency()+
-            (if(p.automatic && p.amount!=null) " · 自動" else " · 手動"),muted,13)
-        Label(status+" "+(d?.date?.toString() ?: p.start)+(if(p.paused && pending) " · 已暫停" else ""),if(pending) amber else blue)
+        Label(r.title,if(p.income) mint else ink,17)
+        Label(r.sub,muted,13)
+        Label(r.status,if(r.pending) amber else blue)
         var actual by remember(p,d) { mutableStateOf("") }
-        if(pending && p.amount==null) Field("實際價格",actual) { actual=it }
-        val actions=buildList {
-            if(pending) add("Pay")
-            if(d!=null) add("Skip")
-            if(!pending && (d!=null || p.paused)) add("Edit")
-            if((d!=null || p.paused) && !(pending && p.unit=="once")) add(if(p.paused) "Resume" else "Pause")
-            if(!pending) add("Remove")
-        }
-        Chips(actions) { action ->
+        if(r.pending && p.amount==null) Field("實際價格",actual) { actual=it }
+        Chips(r.actions) { action ->
             if(action=="Edit") { selected=p; editing=true; vm.error="" }
             else vm.submit("sub "+(if(action=="Remove") "rm" else action.lowercase())+" "+(i+1)+
                 (if(action=="Pay") " "+actual.trim() else ""))

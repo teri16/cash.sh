@@ -21,6 +21,9 @@ data class Valuation(val debt:Boolean,val name:String,val date:String,val amount
 // 分頁與類型列只建一次；PortfolioPanel 按鍵重組不再配置。
 private val portfolioKinds=listOf(false,true)
 private val pagerChips=listOf("Prev","Next")
+// 類型按鈕兩態標籤與金額欄標題只建一次；名稱、金額欄按鍵不再串接。
+private val kindLabels=listOf(listOf("投資","負債"),listOf("✓ 投資","✓ 負債"))
+private val valueTitles=listOf("目前市值","未償餘額")
 
 class Portfolio(val latest:List<Valuation>) {
     val investments:Long
@@ -88,12 +91,14 @@ fun PortfolioPanel(vm:CashModel,book:Book) {
     Label(summaryText,mint)
     Label("僅填帳本外的市值或未償餘額。若帳本已計入，請先校正，避免重複。",muted,13)
     Row {
-        for(kind in portfolioKinds) TextButton(onClick={ debt=kind; name=""; value=""; vm.error="" }) {
-            Text((if(debt==kind) "✓ " else "")+if(kind) "負債" else "投資")
+        portfolioKinds.forEachIndexed { i,kind ->
+            TextButton(onClick={ debt=kind; name=""; value=""; vm.error="" }) {
+                Text(kindLabels[if(debt) 1 else 0][i])
+            }
         }
     }
     Field("名稱",name) { name=it.take(33) }
-    Field(if(debt) "未償餘額" else "目前市值",value,true) { value=it }
+    Field(valueTitles[if(debt) 1 else 0],value,true) { value=it }
     Label("輸入最新總額，非增減額。相同名稱同日更新會取代舊值，填 0 結清。",muted,13)
     Button(enabled=!vm.busy && name.isNotBlank() && value.isNotBlank(),onClick={
         try { vm.error=""; vm.reviewValue(book,debt,name,value) }
