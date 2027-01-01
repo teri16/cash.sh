@@ -100,10 +100,10 @@ fun PortfolioPanel(vm:CashModel,book:Book) {
         catch(e:IllegalArgumentException) { vm.error=e.message.orEmpty() }
     }) { Text("Review") }
     if(rows.isEmpty()) Label("尚無未結清項目",muted)
-    rows.drop(page*8).take(8).forEach { v ->
-        TextButton(onClick={name=v.name; value=v.amount.toString()}) {
-            Text(v.name+"  "+v.amount.money()+" · "+v.date)
-        }
+    // 分頁列與標籤字串只在清單或換頁時重建；名稱、金額欄按鍵不再重新格式化。
+    val pageRows=remember(rows,page) { rows.drop(page*8).take(8).map { it to (it.name+"  "+it.amount.money()+" · "+it.date) } }
+    pageRows.forEach { (v,label) ->
+        TextButton(onClick={name=v.name; value=v.amount.toString()}) { Text(label) }
     }
     if(rows.size>8) Chips(pagerChips) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,rows.lastIndex/8) }
 }

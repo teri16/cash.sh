@@ -93,8 +93,11 @@ fun DrivePanel(vm:CashModel) {
     Label("只要求存取本 App 建立或由你授予的檔案。連結後不會自行上傳，須另行啟用。",muted,13)
     if(settings.account.isNotBlank()) {
         Label(settings.email)
-        Label(if(settings.enabled) "自動備份 · 每 ${settings.days} 天，保留 ${settings.keep} 份" else "自動備份已關閉",blue,14)
-        if(settings.success>0) Label("上次驗證 "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(settings.success)),muted,13)
+        // 狀態與驗證時間字串只在雲端設定變動時重建；密碼欄按鍵不再重新格式化。
+        val autoLine=remember(settings) { if(settings.enabled) "自動備份 · 每 ${settings.days} 天，保留 ${settings.keep} 份" else "自動備份已關閉" }
+        Label(autoLine,blue,14)
+        val verifiedLine=remember(settings.success) { if(settings.success>0) "上次驗證 "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(settings.success)) else null }
+        verifiedLine?.let { Label(it,muted,13) }
         if(settings.status.isNotBlank()) Label(settings.status,if(settings.failed) amber else muted,13)
     }
     Button(enabled=ready,onClick={
@@ -161,14 +164,16 @@ fun DrivePanel(vm:CashModel) {
         }) { Text("啟用或更新自動備份") }
     }
     Label("選取版本以解密預覽",blue)
-    versions.take(limit).forEach { file ->
+    // 版本列與標籤字串只在版本清單或頁數變動時重建；密碼按鍵不再重新配置。
+    val shown=remember(versions,limit) { versions.take(limit).map { it to (if(it.auto) "自動 · " else "手動 · ")+it.name } }
+    shown.forEach { (file,label) ->
         TextButton(enabled=ready && password.length>=8,onClick={
             val key=password
             execute {
                 vm.restore=withContext(Dispatchers.IO) { DriveApi(token).restoreVerified(file,key) }
                 vm.panel="確認覆蓋"
             }
-        }) { Text((if(file.auto) "自動 · " else "手動 · ")+file.name) }
+        }) { Text(label) }
     }
     if(limit<versions.size) TextButton(onClick={limit+=10}) { Text("More") }
 }

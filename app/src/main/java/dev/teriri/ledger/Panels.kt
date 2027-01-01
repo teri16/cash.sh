@@ -14,6 +14,12 @@ import androidx.compose.ui.unit.dp
 // 收入／支出旗標與主題清單只建一次；Editor 與 Setup 重組不再配置。
 private val incomeFlags=listOf(false,true)
 private val themeNames=themes.keys.toList()
+// 匯出格式清單只建一次；匯出面板重組不再配置。
+private val reportFormats=listOf("csv","xlsx","txt")
+private val reportButtons=reportFormats.map { it to it.uppercase() }
+// 收支切換按鈕標籤兩種狀態只建一次；Editor 按鍵重組不再串接。
+private val flagLabelsOff=listOf("● 支出","○ 收入")
+private val flagLabelsOn=listOf("○ 支出","● 收入")
 
 @Composable
 fun Field(title:String, text:String, number:Boolean=false, secret:Boolean=false, update:(String)->Unit) {
@@ -120,13 +126,16 @@ fun Panels(vm:CashModel) {
                         val report=remember(vm.book,vm.reportCommand,vm.day) {
                             requireNotNull(vm.book).report(vm.reportCommand,vm.day)
                         }
-                        Label(vm.reportCommand+" · "+report.rows.size+" 筆明細")
+                        // 報表頭與按鈕字串只在指令、日期或格式變動時重建。
+                        val header=remember(vm.reportCommand,report) { vm.reportCommand+" · "+report.rows.size+" 筆明細" }
+                        Label(header)
                         Label("報表包含未加密的分類、金額及備註。請選擇可信任的儲存位置。",coral,14)
-                        Row { listOf("csv","xlsx","txt").forEach { f ->
-                            TextButton(onClick={vm.reportFormat=f}) { Text(f.uppercase()) }
+                        Row { reportButtons.forEach { (f,upper) ->
+                            TextButton(onClick={vm.reportFormat=f}) { Text(upper) }
                         } }
+                        val exportLabel=remember(vm.reportFormat) { "Export "+vm.reportFormat.uppercase() }
                         Button(enabled=!vm.busy,onClick={saveReport.launch("cash-"+vm.day+"."+vm.reportFormat)}) {
-                            Text("Export "+vm.reportFormat.uppercase())
+                            Text(exportLabel)
                         }
                     }
                     "財務確認" -> {
@@ -170,9 +179,13 @@ fun Panels(vm:CashModel) {
                     }
                     "確認覆蓋" -> {
                         val snapshot = vm.restore!!
-                        Label("備份共 ${snapshot.entries.size} 筆 · 帳本餘額 $"+snapshot.assets.money())
-                        if(snapshot.finance.valuations.isNotEmpty()) Label(snapshot.finance.portfolio().summary(snapshot.assets),muted,13)
-                        Label("將覆蓋目前 ${vm.book?.entries?.size ?: 0} 筆交易及設定，並清除復原紀錄。請先自行備份，覆蓋後無法復原。",coral)
+                        // 快照摘要與投資組合字串只在快照或帳本變動時重建；密碼欄按鍵不再重新格式化。
+                        val snapInfo=remember(snapshot) { "備份共 ${snapshot.entries.size} 筆 · 帳本餘額 $"+snapshot.assets.money() }
+                        val portfolioInfo=remember(snapshot) { if(snapshot.finance.valuations.isNotEmpty()) snapshot.finance.portfolio().summary(snapshot.assets) else null }
+                        val overrideInfo=remember(vm.book) { "將覆蓋目前 ${vm.book?.entries?.size ?: 0} 筆交易及設定，並清除復原紀錄。請先自行備份，覆蓋後無法復原。" }
+                        Label(snapInfo)
+                        portfolioInfo?.let { Label(it,muted,13) }
+                        Label(overrideInfo,coral)
                         var snapshotOn by remember { mutableStateOf(false) }
                         var key by remember { mutableStateOf("") }
                         var again by remember { mutableStateOf("") }
@@ -216,13 +229,16 @@ fun Editor(vm:CashModel,entry:Entry) {
         }
     }
     Row {
-        for (flag in incomeFlags) TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
-            Text((if(income==flag) "● " else "○ ")+(if(flag) "收入" else "支出"))
+        incomeFlags.forEachIndexed { i,flag ->
+            TextButton(onClick={if(income!=flag) { income=flag; cat=vm.book!!.suggest(note,flag) }}) {
+                Text((if(income) flagLabelsOn else flagLabelsOff)[i])
+            }
         }
     }
     Field("金額或算式",amount) { amount=it.take(128) }
-    if(note.isNotBlank() && vm.book!!.confirmedCategory(note.trim(),income)==null)
-        Label("新備註，請確認分類",amber,14)
+    // 規則與帳本查詢只在備註、收支或帳本變動時重掃；金額按鍵不再全表掃描。
+    val unconfirmed=remember(vm.book,note,income) { note.isNotBlank() && vm.book!!.confirmedCategory(note.trim(),income)==null }
+    if(unconfirmed) Label("新備註，請確認分類",amber,14)
     Field("分類（可自訂）",cat) { cat=it.take(32) }
     Chips(remember(vm.book,income) { vm.book!!.frequentCategories(income) }) { cat=it }
     Field("備註（選填）",note) { note=it }

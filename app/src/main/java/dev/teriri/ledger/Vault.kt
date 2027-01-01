@@ -46,6 +46,9 @@ fun Book.merge(other:Book,preferBackup:Boolean,restoreDeleted:Boolean=false):Boo
 }
 
 private val versionFile=Regex("[0-9]+[.]ledger")
+// 分頁按鈕與合併順序只建一次；MergePanel 重組不再配置。
+private val pageChips=listOf("Prev","Next")
+private val mergeOrder=listOf(false,true)
 
 fun Context.versions()=noBackupFilesDir.resolve("versions").listFiles().orEmpty()
     .filter { versionFile.matches(it.name) }.sortedByDescending { it.name }
@@ -114,6 +117,9 @@ fun VaultPanel(vm:CashModel) {
     var keep by remember { mutableStateOf("5") }
     var enabled by remember { mutableStateOf(false) }
     var health by remember { mutableStateOf("") }
+    // 版本清單與快照標籤只在忙碌狀態切換時重新讀磁；欄位按鍵不再 hit disk 或重新格式化。
+    var snapshotLabel by remember { mutableStateOf<String?>(null) }
+    var versionLabels by remember { mutableStateOf(emptyList<Pair<java.io.File,String>>()) }
     LaunchedEffect(vm.busy) {
         if(vm.busy) return@LaunchedEffect
         health=vm.vaultHealth()
@@ -121,6 +127,10 @@ fun VaultPanel(vm:CashModel) {
         enabled=values.first
         days=values.second
         keep=values.third
+        val formatter=java.text.DateFormat.getDateTimeInstance()
+        val safety=ctx.noBackupFilesDir.resolve("before-restore.ledger")
+        snapshotLabel=if(safety.exists()) "上次還原前快照 · "+formatter.format(java.util.Date(safety.lastModified())) else null
+        versionLabels=ctx.versions().map { it to formatter.format(java.util.Date(it.lastModified())) }
     }
     var external by remember { mutableStateOf(ctx.privacy.getString("tree",null)) }
     val picker=rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
@@ -133,7 +143,9 @@ fun VaultPanel(vm:CashModel) {
     Label(ctx.privacy.getString("mirrorStatus","").orEmpty(),muted,13)
     TextButton(onClick={picker.launch(null)}) { Text(if(external==null) "另存至指定資料夾" else "變更外部資料夾") }
     if(external!=null) {
-        Label(external.orEmpty().toUri().lastPathSegment.orEmpty(),muted,13)
+        // 外部資料夾名稱只在 URI 變動時重新解析。
+        val externalName=remember(external) { external.orEmpty().toUri().lastPathSegment.orEmpty() }
+        Label(externalName,muted,13)
         TextButton(onClick={external=null;ctx.privacy.edit { remove("tree").remove("mirrorStatus") }}) { Text("停止外部備份") }
     }
     Label(if(enabled) "自動備份已啟用" else "自動備份尚未啟用",mint)
@@ -147,14 +159,13 @@ fun VaultPanel(vm:CashModel) {
         password.length>=8 && password==repeat,onClick={vm.vault(password,days,keep)}) { Text("啟用並立即備份") }
     if(enabled) TextButton(onClick={vm.vault("",days,keep)},enabled=!vm.busy){Text("停止自動備份")}
     Label("下方版本請用建立時的密碼開啟")
-    val safety=ctx.noBackupFilesDir.resolve("before-restore.ledger")
-    if(safety.exists()) TextButton(enabled=!vm.busy && password.length>=8,onClick={vm.localPreview(safety,password)}) {
-        Text("上次還原前快照 · "+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(safety.lastModified())))
-    }
-    ctx.versions().forEach { f ->
-        TextButton(enabled=!vm.busy && password.length>=8,onClick={vm.localPreview(f,password)}) {
-            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(f.lastModified())))
+    snapshotLabel?.let { label ->
+        TextButton(enabled=!vm.busy && password.length>=8,onClick={vm.localPreview(ctx.noBackupFilesDir.resolve("before-restore.ledger"),password)}) {
+            Text(label)
         }
+    }
+    versionLabels.forEach { (f,label) ->
+        TextButton(enabled=!vm.busy && password.length>=8,onClick={vm.localPreview(f,password)}) { Text(label) }
     }
 }
 
@@ -191,14 +202,14 @@ fun MergePanel(vm:CashModel,remote:Book,safety:String?,valid:Boolean) {
         preview.drop(page*10).take(10).forEach { Label(it.date+" "+it.line(),muted,13) }
         if(preview.size>10) {
             Label("第 ${page+1} / ${(preview.size+9)/10} 頁")
-            Chips(listOf("Prev","Next")) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,preview.lastIndex/10) }
+            Chips(pageChips) { page=(page+if(it=="Prev") -1 else 1).coerceIn(0,preview.lastIndex/10) }
         }
         TextButton(onClick={ reviewed=!reviewed }) { Text(if(reviewed) "✓ 已確認新增 $additions 筆" else "確認新增 $additions 筆交易") }
     }
     conflicts.take(20).forEach {
         Label("手機 "+index.getValue(it.id).line()+" / 備份 "+it.line(),muted,13)
     }
-    for(remoteFirst in listOf(false,true)) {
+    for(remoteFirst in mergeOrder) {
         TextButton(enabled=!vm.busy && valid && (additions==0 || reviewed),onClick={vm.importBook(remoteFirst,safety,include)}) {
             Text("合併 · 交易、定期、估值及校正衝突採用"+if(remoteFirst) "備份" else "手機")
         }

@@ -141,11 +141,12 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
     val reserved=remember(book,vm.day) { book.reserved(vm.day) }
     val rows = vm.rows
     val rowTotal=remember(rows) { rows.sumOf { it.delta } }
+    // 歷史列預先串接顯示字串與原始交易；清單重組不再逐列重跑 line()。
     val priorRows=remember(book,vm.previousIds) {
         val ids=vm.previousIds.filter(String::isNotBlank).toSet()
         if(ids.isEmpty()) emptyMap() else buildMap {
             for(row in book.entries.asReversed()) {
-                if(row.id in ids) put(row.id,row)
+                if(row.id in ids) put(row.id,row to row.date+"  "+row.line())
                 if(size==ids.size) break
             }
         }
@@ -247,8 +248,8 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             val id=vm.previousIds.getOrNull(index).orEmpty()
             val cmd=line.startsWith("❯ ")
             val prior=priorRows[id]
-            if(prior!=null && line==prior.date+"  "+prior.line()) {
-                TransactionLine(null,prior,true,Modifier.combinedClickable(enabled=!vm.busy,onClick={},onLongClick={ vm.edit(prior) }))
+            if(prior!=null && line==prior.second) {
+                TransactionLine(null,prior.first,true,Modifier.combinedClickable(enabled=!vm.busy,onClick={},onLongClick={ vm.edit(prior.first) }))
             } else Label(line, if(cmd) blue else muted,14,Modifier.fillMaxWidth().combinedClickable(
                 enabled=(cmd || id.isNotBlank()) && !vm.busy,
                 onClick={ if(cmd) vm.replay(line.drop(2)) },
@@ -308,18 +309,24 @@ internal fun TransactionLine(index:Int?,e:Entry,showDate:Boolean,modifier:Modifi
     val amountStyle=remember(e,style,amountColor) {
         style.copy(color=amountColor,textAlign=TextAlign.End,fontFeatureSettings="tnum")
     }
+    val mutedColor=muted
+    val mutedStyle=remember(style,mutedColor) { style.copy(color=mutedColor) }
+    // 列號、日期與分類字串只在該列變動時重建；縮放或忙碌狀態重組不再重新串接。
+    val indexText=remember(index) { index?.toString()?.padStart(2,'0').orEmpty() }
+    val dateText=remember(e,showDate) { if(showDate) e.date.substring(2).replace("-","/") else e.time.substring(11,16) }
+    val categoryText=remember(e) { (if(e.refundOf!=null) "退款 " else "")+e.category }
     // Every column is a share of the whole row, independent of its text.
     BoxWithConstraints(modifier.fillMaxWidth().padding(vertical=if(index==null) 1.dp else 5.dp)) {
         val minimumWidth=with(androidx.compose.ui.platform.LocalDensity.current) { (amount.length*6).sp.toDp() }
         val wrap=amount.length>11 || minimumWidth>maxWidth*0.27f
         Column {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            BasicText(index?.toString()?.padStart(2,'0').orEmpty(),Modifier.weight(8f).padding(end=3.dp),
-                style=style.copy(color=muted),maxLines=1,autoSize=TextAutoSize.StepBased(6.sp,small))
-            BasicText(if(showDate) e.date.substring(2).replace("-","/") else e.time.substring(11,16),
+            BasicText(indexText,Modifier.weight(8f).padding(end=3.dp),
+                style=mutedStyle,maxLines=1,autoSize=TextAutoSize.StepBased(6.sp,small))
+            BasicText(dateText,
                 Modifier.weight(24f).padding(end=5.dp),style=style,maxLines=1,
                 autoSize=TextAutoSize.StepBased(7.sp,small))
-            Text((if(e.refundOf!=null) "退款 " else "")+e.category,
+            Text(categoryText,
                 Modifier.weight(19f).padding(end=5.dp),style=style,color=categoryColor(LocalPrefs.current.categoryTint[(if(e.income && e.refundOf==null) "+" else "-")+e.category]),maxLines=1,overflow=TextOverflow.Ellipsis)
             Text(e.memo,Modifier.weight(22f).padding(end=4.dp),style=style,color=muted,
                 fontSize=small,maxLines=1,overflow=TextOverflow.Ellipsis)

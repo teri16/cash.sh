@@ -17,6 +17,8 @@ fun Context.route(key:String)=Intent(this,MainActivity::class.java).setAction("c
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
 internal val clockInput = Regex("([01][0-9]|2[0-3]):[0-5][0-9]")
+// 到期通知細項標籤只建一次；AndroidPanel 重組不再配置。
+private val detailLabels=listOf("隱藏","備註","備註及金額")
 
 // Notification channels are immutable once created; register both once per process.
 @Volatile private var noticeChannels=false
@@ -128,7 +130,7 @@ fun AndroidPanel(vm:CashModel,permission:()->Unit) {
     Label("背景提醒依系統排程，可能延遲。",muted,13)
     TextButton(onClick={always=!always}) { Text(if(always) "每天提醒" else "尚未記帳才提醒") }
     TextButton(onClick={pin=!pin}) { Text("常駐通知："+if(pin) "開" else "關") }
-    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+listOf("隱藏","備註","備註及金額")[detail]) }
+    TextButton(onClick={detail=(detail+1)%3}) { Text("到期通知："+detailLabels[detail]) }
     TextButton(onClick={amounts=!amounts}) { Text("小工具金額："+if(amounts) "未啟用安全鎖時顯示" else "隱藏") }
     TextButton(onClick={again=!again}) { Text("快速記帳後："+if(again) "繼續" else "關閉") }
     Button(enabled=time.isEmpty() || time.matches(clockInput),onClick={

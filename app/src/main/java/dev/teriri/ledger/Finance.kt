@@ -57,6 +57,9 @@ data class Schedule(
     fun text() = memo.ifBlank { category }+"  "+(if(income) "+" else "−")+(amount?.money() ?: "?")
 }
 
+// 預設警告門檻只建一次；Finance 構造不再配置。
+private val defaultThresholds=listOf(70,90,100)
+
 @Serializable
 data class Finance(
     val plans:List<Schedule> = emptyList(),
@@ -64,7 +67,7 @@ data class Finance(
     val waiting:Map<String,String> = emptyMap(),
     val corrections:List<Adjustment> = emptyList(),
     val budgets:Map<String,Long?> = emptyMap(),
-    val thresholds:List<Int> = listOf(70,90,100),
+    val thresholds:List<Int> = defaultThresholds,
     val warned:Set<String> = emptySet(),
     val cutoff:String="00:00",
     val reminded:Set<String> = emptySet(),

@@ -14,6 +14,7 @@ val legacyBackupKeys=setOf("backup","restore","drive")
 val hiddenKeys=legacyBackupKeys+setOf("export","redo","undo")
 // 快捷列說明字串只建一次；面板重組不再配置。
 private val availableKeysText=availableKeys.joinToString("  ")
+private val defaultKeysText=defaultKeys.joinToString(" ")
 fun activeKeys(keys:List<String>)=keys.filter { it in availableKeys }.distinct().ifEmpty { defaultKeys }
 
 @Composable
@@ -80,8 +81,11 @@ fun CommandPanel(vm:CashModel) {
         "指令歷史" -> {
             Field("搜尋指令",vm.input) { vm.input=it }
             val hits=remember(vm.history,vm.input) { historyMatches(vm.history,vm.input) }
-            hits.forEach { (i,cmd) ->
-                Label("${i+1}  $cmd",blue,14,
+            // 列字串只在命中變動時重串接；重組不再逐列配置。
+            val rows=remember(hits) { hits.map { "${it.index+1}  ${it.value}" } }
+            rows.forEachIndexed { i,row ->
+                val cmd=hits[i].value
+                Label(row,blue,14,
                     Modifier.fillMaxWidth().clickable { vm.input=""; vm.panel=""; vm.settingsOpen=false; vm.replay(cmd) }.padding(8.dp))
             }
             if(hits.isEmpty()) Label(if(vm.history.isEmpty()) "尚無指令紀錄" else "找不到相符指令",muted)
@@ -95,7 +99,7 @@ fun CommandPanel(vm:CashModel) {
             val keys=remember(value) { value.split(' ').filter { it.isNotBlank() }.distinct() }
             Button(enabled=keys.isNotEmpty() && keys.all { it in availableKeys } && !vm.busy,
                 onClick={ vm.toolbar(keys) }) { Text("Save") }
-            TextButton(onClick={value=defaultKeys.joinToString(" ")}) { Text("Reset") }
+            TextButton(onClick={value=defaultKeysText}) { Text("Reset") }
         }
         "確認刪除多筆" -> {
             Label("刪除 ${vm.toDelete.size} 筆，淨額 ${vm.toDelete.sumOf { it.delta }.money()} 元？",coral)

@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
 private data class SettingLink(val section:String,val title:String,val value:String,val key:String,val target:String)
+// 版本標籤只建一次；hub 重組不再串接。
+private val versionLabel="cash.sh  v"+BuildConfig.VERSION_NAME+" · TWD"
 
 @Composable
 fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
@@ -41,7 +43,9 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
             }.onFailure { local="請開啟查看"; cloud="請開啟查看" }
         }
     }
-    val theme=themes.entries.firstOrNull { it.value==p.palette }?.key ?: "自訂"
+    // 主題反查只在調色盤變動時重掃；鎖定方式與換日時間來自非反應式 SharedPreferences，
+    // 保持每次重組直接讀取以確保最新。
+    val theme=remember(p.palette) { themes.entries.firstOrNull { it.value==p.palette }?.key ?: "自訂" }
     val lock=when(store.getString("mode","off")) { "pin" -> "PIN"; "device" -> "裝置驗證"; else -> "未鎖定" }
     val daily=store.getString("daily","").orEmpty().ifBlank { "關閉" }
     val assets by remember(b) { derivedStateOf { b.assets.money() } }
@@ -84,7 +88,11 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
     Field("搜尋設定或指令",search) { search=it }
     LaunchedEffect(search) { scroll.scrollTo(0) }
     // 過濾與分組只在連結表或搜尋字變動時重算，不再每次按鍵重跑 filter＋groupBy。
-    val filtered=remember(links,search) { links.filter { listOf(it.title,it.section,it.value,it.key,it.target).any { part -> part.contains(search.trim(),true) } } }
+    // 搜尋比對不再每連結配置五元素清單，逐欄短路比較。
+    val filtered=remember(links,search) {
+        val s=search.trim()
+        links.filter { it.title.contains(s,true) || it.section.contains(s,true) || it.value.contains(s,true) || it.key.contains(s,true) || it.target.contains(s,true) }
+    }
     val grouped=remember(filtered) { filtered.groupBy { it.section } }
     Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
         if(filtered.isEmpty()) Label("沒有符合的設定",muted)
@@ -113,7 +121,7 @@ fun ColumnScope.SettingsHub(vm:CashModel,b:Book) {
             }
         }
         Rule()
-        Label("cash.sh  v"+BuildConfig.VERSION_NAME+" · TWD",muted,13)
+        Label(versionLabel,muted,13)
     }
 }
 
@@ -148,19 +156,26 @@ fun SettingForm(vm:CashModel,b:Book) {
         "預算警告" -> Field("警告百分比，以空格分隔",value){value=it}
         "帳務換日時間" -> Field("每日換日時間 HH:mm",value){value=it}
         "資產校正" -> {
-            Label("帳本餘額 "+b.assets.money()+" · 不含投資與負債")
+            // 餘額字串只在帳本變動時重建；校正欄按鍵不再重新格式化。
+            val assetLine=remember(b) { "帳本餘額 "+b.assets.money()+" · 不含投資與負債" }
+            Label(assetLine)
             Field("校正後帳本餘額",value,true){value=it}
             Field("原因（選填）",second){second=it}
         }
         "收支分類","分類規則","指令別名" -> {
             val category=vm.panel=="收支分類"
             val alias=vm.panel=="指令別名"
-            if(!alias) Chips(listOf(if(income) "支出" else "● 支出",if(income) "● 收入" else "收入")) { income=it.endsWith("收入") }
+            // 收支切換按鈕與規則／別名條目只在相關狀態變動時重建；
+            // 數值欄按鍵不再重新配置清單、過濾或排序。
+            if(!alias) Chips(remember(income) { listOf(if(income) "支出" else "● 支出",if(income) "● 收入" else "收入") }) { income=it.endsWith("收入") }
             val prefix=if(income) "+" else "-"
             if(category) Chips(remember(b,income) { b.categories(income) }) { value=it }
             else {
-                val entries=if(alias) b.aliases else b.rules.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.drop(1) }
-                Chips(entries.keys.sorted()) { value=it; second=entries[it].orEmpty() }
+                val (entries,sortedKeys)=remember(b,alias,income) {
+                    val e=if(alias) b.aliases else b.rules.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.drop(1) }
+                    e to e.keys.sorted()
+                }
+                Chips(sortedKeys) { value=it; second=entries[it].orEmpty() }
                 TextButton(onClick={removing=!removing}) { Text(if(removing) "改為新增或更新" else "改為移除") }
             }
             Field(if(category) "分類名稱" else if(alias) "別名" else "備註",value){value=it}

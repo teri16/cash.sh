@@ -67,13 +67,22 @@ internal fun BudgetPlan(vm:CashModel,book:Book) {
     // budget() 每次重組都掃描預算表鍵；同一 (book,day) 只解析一次。
     val limit=remember(book,vm.day) { book.budget(vm.day) }
     val goal=f.savingGoal
-    Label("每日可用 "+state.daily.money()+" 元 · 含今天",mint)
-    Label("預留扣款 "+state.reserved.money()+" · 可用資金 "+state.funds.money(),muted,13)
-    Label("預算餘額 "+(state.remaining?.money() ?: "未設定")+" · 預估月底支出 "+state.forecast.money())
-    if(limit!=null && state.forecast>limit) Label("預估超支 "+(state.forecast-limit).money(),coral)
+    // 摘要字串只在預算狀態、上限或目標變動時重建；目標與上限欄按鍵不再重新格式化。
+    val head=remember(state,limit,goal) {
+        listOf<String?>("每日可用 "+state.daily.money()+" 元 · 含今天",
+            "預留扣款 "+state.reserved.money()+" · 可用資金 "+state.funds.money(),
+            "預算餘額 "+(state.remaining?.money() ?: "未設定")+" · 預估月底支出 "+state.forecast.money(),
+            if(limit!=null && state.forecast>limit) "預估超支 "+(state.forecast-limit).money() else null,
+            "本月儲蓄 "+state.saved.money()+" · 儲蓄率 "+state.rate,
+            if(goal>0) (if(state.saved>=goal) "已達每月目標 "+goal.money() else "距目標尚差 "+(goal-state.saved).money()) else null)
+    }
+    Label(head[0]!!,mint)
+    Label(head[1]!!,muted,13)
+    Label(head[2]!!)
+    head[3]?.let { Label(it,coral) }
     Label("依本月日常淨支出均速推估，含固定扣款預留，未計未定金額。",muted,13)
-    Label("本月儲蓄 "+state.saved.money()+" · 儲蓄率 "+state.rate,blue)
-    if(goal>0) Label(if(state.saved>=goal) "已達每月目標 "+goal.money() else "距目標尚差 "+(goal-state.saved).money())
+    Label(head[4]!!,blue)
+    head[5]?.let { Label(it) }
     var target by remember(goal) { mutableStateOf(goal.takeIf { it>0 }?.toString().orEmpty()) }
     Field("每月儲蓄目標（0 停用）",target,true) { target=it }
     Button(enabled=!vm.busy && target.toLongOrNull() in 0L..MAX_AMOUNT,onClick={vm.setGoal(target.toLong())}) { Text("Save goal") }
@@ -89,15 +98,16 @@ internal fun BudgetPlan(vm:CashModel,book:Book) {
     Field("每月上限（0 停用）",cap,true) { cap=it }
     Button(enabled=!vm.busy && category.isNotBlank() && cap.toLongOrNull() in 0L..MAX_AMOUNT,
         onClick={vm.setCap(category.trim(),cap.toLong())}) { Text("Save limit") }
-    // 排序清單只在分類上限或用量變動時重排，不再每次重組都排序。
-    val caps=remember(f.categoryCaps,state) { f.categoryCaps.entries.sortedBy { (name,max) -> max-(state.used[name] ?: 0L) } }
-    caps.forEach { (name,max) ->
-        val amount=state.used[name] ?: 0L
-        val pending=state.reservedByCategory[name] ?: 0L
-        val status=if(amount>max) "超支 "+(amount-max).money() else "可用 "+(max-amount).money()
-        TextButton(onClick={choose(name)}) {
-            Text(name+"  "+status+" / 上限 "+max.money()+"\n淨支出 "+(amount-pending).money()+" · 預留 "+pending.money(),
-                color=if(amount>max) coral else mint)
+    // 排序清單與列字串只在分類上限或用量變動時重建；欄位按鍵不再重排或重新串接。
+    val caps=remember(f.categoryCaps,state) {
+        f.categoryCaps.entries.sortedBy { (name,max) -> max-(state.used[name] ?: 0L) }.map { (name,max) ->
+            val amount=state.used[name] ?: 0L
+            val pending=state.reservedByCategory[name] ?: 0L
+            val status=if(amount>max) "超支 "+(amount-max).money() else "可用 "+(max-amount).money()
+            Triple(name,amount>max,name+"  "+status+" / 上限 "+max.money()+"\n淨支出 "+(amount-pending).money()+" · 預留 "+pending.money())
         }
+    }
+    caps.forEach { (name,over,text) ->
+        TextButton(onClick={choose(name)}) { Text(text,color=if(over) coral else mint) }
     }
 }

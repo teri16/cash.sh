@@ -150,11 +150,16 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
     Chips(remember(b,income) { b.frequentCategories(income) }) { category=it }
     Field("備註（選填）",memo) { memo=it }
     Chips(remember(b,income,category) { b.frequentNotes(income,category) }) { memo=it }
-    Label((if(income) "收入" else "支出")+" · "+cycles[unit]+
-        (if(unit!="once" && interval!="1") " × "+interval else "")+
-        (if(auto && price.trim()!="?") " · 自動入帳" else " · 手動確認"),blue)
+    // 摘要字串與模式按鈕只在相關狀態變動時重建；
+    // 價格、分類或備註欄按鍵不再重新串接或配置清單。
+    val summary=remember(auto,price,unit,interval,income) {
+        (if(income) "收入" else "支出")+" · "+cycles[unit]+
+            (if(unit!="once" && interval!="1") " × "+interval else "")+
+            (if(auto && price.trim()!="?") " · 自動入帳" else " · 手動確認")
+    }
+    Label(summary,blue)
     Chips(cycleValues) { v -> unit=cycleKeys.getValue(v) }
-    Chips(listOf(if(auto) "Manual" else "Auto",if(income) "Expense" else "Income")) {
+    Chips(remember(auto,income) { listOf(if(auto) "Manual" else "Auto",if(income) "Expense" else "Income") }) {
         when(it) { "Auto" -> auto=true; "Manual" -> auto=false; else -> { income=!income; category="" } }
     }
     TextButton(onClick={advanced=!advanced}) { Text(if(advanced) "收合進階設定" else "進階設定 · 週期、結束日與提醒") }
