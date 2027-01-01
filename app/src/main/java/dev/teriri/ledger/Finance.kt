@@ -149,34 +149,15 @@ fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
         checkInput(finance.waiting.keys.none { it.startsWith(old.id+"@") },"請先入帳或跳過待處理款項")
         val done=finance.handled.filter { it.startsWith(old.id+"@") }.map { LocalDate.parse(it.substringAfter('@')) }
         checkInput(old.unit!="once" || done.isEmpty(),"此單次排程已處理")
-        val next=when(draft.unit) {
-            "month" -> day.withDayOfMonth(1).plusMonths(1)
-            "year" -> day.withDayOfYear(1).plusYears(1)
-            "week" -> day.plusDays(7L-(day.dayOfWeek.value-finance.prefs.week+7)%7)
-            else -> day.plusDays(1)
-        }
-        val floor=when(draft.unit) {
-            "month" -> next.minusMonths(1)
-            "year" -> next.minusYears(1)
-            "week" -> next.minusWeeks(1)
-            else -> day
-        }
+        val floor=periodStart(draft.unit,day,finance.prefs.week)
+        val next=periodEnd(draft.unit,floor)
         // A frequency change must not bill a second time in an already settled target period.
         // Carry an advance skip to the new billing date within the same calendar period.
         if(old.unit==draft.unit && draft.unit in listOf("week","month","year")) {
             val active=draft.copy(paused=false,resumeOn=null)
             done.filter { it>day }.forEach { skipped ->
-                val first=when(draft.unit) {
-                    "year" -> skipped.withDayOfYear(1)
-                    "month" -> skipped.withDayOfMonth(1)
-                    else -> skipped.minusDays(((skipped.dayOfWeek.value-finance.prefs.week+7)%7).toLong())
-                }
-                val until=when(draft.unit) {
-                    "year" -> first.plusYears(1)
-                    "month" -> first.plusMonths(1)
-                    else -> first.plusWeeks(1)
-                }
-                active.dates(first,until.minusDays(1)).forEach { handled.add(old.id+"@"+it) }
+                val first=periodStart(draft.unit,skipped,finance.prefs.week)
+                active.dates(first,periodEnd(draft.unit,first).minusDays(1)).forEach { handled.add(old.id+"@"+it) }
             }
         }
         val effective=if(done.any { it>=floor && it<next }) next else day
@@ -184,6 +165,21 @@ fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
         finance.plans.map { if(it!=old) it else draft.copy(id=old.id,paused=old.paused,resumeOn=effective.toString()) }
     }
     return copy(finance=finance.copy(plans=plans,handled=handled))
+}
+
+// 週期起訖共用：下次扣款日、目前期間地板與提前跳過款項的 carryover 都走同一組計算。
+private fun periodStart(unit:String,day:LocalDate,week:Int):LocalDate=when(unit) {
+    "month" -> day.withDayOfMonth(1)
+    "year" -> day.withDayOfYear(1)
+    "week" -> day.minusDays(((day.dayOfWeek.value-week+7)%7).toLong())
+    else -> day
+}
+
+private fun periodEnd(unit:String,start:LocalDate):LocalDate=when(unit) {
+    "month" -> start.plusMonths(1)
+    "year" -> start.plusYears(1)
+    "week" -> start.plusWeeks(1)
+    else -> start.plusDays(1)
 }
 
 data class Posting(val book:Book,val added:List<Entry>,val pending:List<Due>)

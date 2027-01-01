@@ -151,7 +151,7 @@ fun SettingForm(vm:CashModel,b:Book) {
             val alias=vm.panel=="指令別名"
             if(!alias) Chips(listOf(if(income) "支出" else "● 支出",if(income) "● 收入" else "收入")) { income=it.endsWith("收入") }
             val prefix=if(income) "+" else "-"
-            if(category) Chips(b.categories(income)) { value=it }
+            if(category) Chips(remember(b,income) { b.categories(income) }) { value=it }
             else {
                 val entries=if(alias) b.aliases else b.rules.filterKeys { it.startsWith(prefix) }.mapKeys { it.key.drop(1) }
                 Chips(entries.keys.sorted()) { value=it; second=entries[it].orEmpty() }

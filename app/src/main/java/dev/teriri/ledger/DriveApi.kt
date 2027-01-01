@@ -45,10 +45,11 @@ internal fun CloudStore.storeVerified(book:Book,password:String,accountId:String
     if(Backup.read(bytes,k,false)!=book) throw DriveVerificationFailed()
     val old=runCatching {
         val files=versions().filter { it.auto && it.owner==ledger }.distinctBy { it.id }
-        val verified=files.singleOrNull { it.id==id } ?: return false
-        val created=java.time.Instant.parse(verified.created)
-        files.filter { java.time.Instant.parse(it.created).isBefore(created) }
-            .sortedByDescending { java.time.Instant.parse(it.created) }.drop(keep-1)
+        // 建立時間只解析一次，filter 與 sort 共用同一份時間戳。
+        val stamped=files.map { it to java.time.Instant.parse(it.created) }
+        val verified=stamped.singleOrNull { it.first.id==id } ?: return false
+        val created=verified.second
+        stamped.filter { it.second.isBefore(created) }.sortedByDescending { it.second }.map { it.first }.drop(keep-1)
     }.getOrElse { return false }
     for(file in old) {
         if(!active()) return false

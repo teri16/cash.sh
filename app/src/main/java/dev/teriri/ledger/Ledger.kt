@@ -59,9 +59,16 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
         UUID.fromString(s.ledgerId)
         checkInput(aliases.size <= 100 && aliases.all { validAlias(it.key,it.value,existing=true) }, "別名無效")
         checkInput(entries.size <= 500000,"帳目過多")
+        // 單遍迴圈：索引、排程鍵收集、退款分組與餘額累加一次完成，不再重複全表掃描。
         val indexed=HashMap<String,Entry>(entries.size)
+        val scheduled=mutableListOf<String>()
+        val refunds=linkedMapOf<String,MutableList<Entry>>()
+        var balance=finance.corrections.fold(s.opening) { sum,a -> Math.addExact(sum,a.delta) }
         for (e in entries) {
             checkInput(indexed.put(e.id,e)==null,"帳目重複")
+            e.scheduleKey?.let { scheduled.add(it) }
+            e.refundOf?.let { refunds.getOrPut(it) { mutableListOf() }.add(e) }
+            balance=Math.addExact(balance,e.delta)
             if(fresh!=null && e.id !in fresh) continue
             UUID.fromString(e.id)
             LocalDateTime.parse(e.time)
@@ -72,14 +79,12 @@ data class Book(val settings: Settings, val entries: List<Entry> = emptyList(), 
                 e.expression.length <= 128, "帳目格式或金額無效")
         }
         finance.validate()
-        val scheduled=entries.mapNotNull { it.scheduleKey }
         checkInput(scheduled.toSet().size==scheduled.size && scheduled.all { it in finance.handled },"預定交易重複或未結算")
-        entries.filter { it.refundOf!=null }.groupBy { it.refundOf }.forEach { (id,refunds) ->
+        refunds.forEach { (id,rs) ->
             val original=indexed[id]
-            checkInput(original!=null && !original.income && refunds.all { it.income } &&
-                refunds.sumOf { it.amount }<=original.amount,"請先處理關聯退款")
+            checkInput(original!=null && !original.income && rs.all { it.income } &&
+                rs.sumOf { it.amount }<=original.amount,"請先處理關聯退款")
         }
-        val balance=assets
         finance.portfolio().net(balance)
         checkInput(balance >= 0, "資產不足，交易未執行")
     }

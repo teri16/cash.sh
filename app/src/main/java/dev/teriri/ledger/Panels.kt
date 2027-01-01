@@ -187,8 +187,9 @@ fun Editor(vm:CashModel,entry:Entry) {
     var amount by remember { mutableStateOf(entry.expression) }
     var cat by remember { mutableStateOf(entry.category) }
     var note by remember { mutableStateOf(entry.memo) }
+    val orig=remember(entry) { java.time.LocalDateTime.parse(entry.time) }
     var date by remember(entry) { mutableStateOf(java.time.LocalDate.parse(entry.date)) }
-    var clock by remember(entry) { mutableStateOf(java.time.LocalDateTime.parse(entry.time).toLocalTime()) }
+    var clock by remember(entry) { mutableStateOf(orig.toLocalTime()) }
     val host=LocalHost.current
     if(vm.panel=="編輯交易") {
         Row {
@@ -222,7 +223,7 @@ fun Editor(vm:CashModel,entry:Entry) {
         try {
             vm.error=""
             checkInput(date<=vm.day,"未來交易請使用 sub 預定收支")
-            val timestamp=if(date.toString()==entry.time.take(10) && clock==java.time.LocalDateTime.parse(entry.time).toLocalTime())
+            val timestamp=if(date.toString()==entry.time.take(10) && clock==orig.toLocalTime())
                 entry.time else date.atTime(clock).toString()
             vm.save(entry.copy(date=date.toString(),time=timestamp,item="",amount=Calculator(amount).amount(),income=income,
                 category=cat.trim(),expression=amount,note=note.trim()))
