@@ -174,6 +174,13 @@
 - `Finance.kt`：`reservedByCategory` 的待處理鍵改單次 `indexOf('@')` 掃描，取代 `substringAfter`＋`substringBefore` 兩趟走訪。
 - 此變更以 versionCode 47 / versionName 1.8.18 發布（功能 commit `1e1a96b`、bump commit `2c81c57`、tag `v1.8.18`），91 項單元測試、7 項模擬器測試通過，v1.8.17 原地升級驗證資產保留。
 
+## 發布後追加十五（排程面板篩選排序 memoize、統計模式表 hoist、報表行清單與行尾空白快取，對應 v1.8.19）。
+
+- `SchedulePanel.kt`：排程清單的篩選與排序改 `remember(b.finance.plans,open,filter,vm.day)`，列內 Field 金額輸入引發的重組不再重新過濾＋排序全部排程；篩選項清單 hoist 為常數 `panelFilters`。
+- `SchedulePanel.kt`：StatPanel 的模式表與兩組 Chips 按鍵 hoist 為常數 `statModes`／`statFirstKeys`／`statRestKeys`；報表比較前綴與內文清單改 `remember(lines,view)`，重組不再重複 slice＋drop＋map。
+- `SchedulePanel.kt`：RecurringOverview 的行尾空白摺入 `remember(b,vm.day)` 區塊，重組不再逐行重新串接。
+- 此變更以 versionCode 48 / versionName 1.8.19 發布（功能 commit `e0b90a5`、bump commit `0958f36`、tag `v1.8.19`），91 項單元測試、7 項模擬器測試通過，v1.8.18 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
