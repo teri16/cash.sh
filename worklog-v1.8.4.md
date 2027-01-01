@@ -86,6 +86,16 @@
 - `Finance.kt`：`due()` 的 waiting 鍵改以 `groupBy` 一次分組，取代每個 plan 各自 `startsWith` 掃過全部 waiting 鍵（O(P×W)→O(W)）。
 - 此變更以 versionCode 37 / versionName 1.8.8 發布（功能 commit `90fb72e`、bump commit `6f01061`、tag `v1.8.8`），91 項單元測試、7 項模擬器測試通過。
 
+## 發布後追加五：重複檢查的時間戳解析消除（同日，發布為 v1.8.9）
+
+- `Ledger.kt`：`duplicateSources()` 將每列時間字串預解析一次（`times` 清單與 `previousTime`），新增 `internal fun resembles(a,aTime,b,bTime)` 直接比較已解析的 `LocalDateTime`，逐對比較不再各自 `LocalDateTime.parse`；公開 `Entry.resembles(other)` 改 delegate 新函式，語意不變。
+- `CashModel.kt`：`save()` 重複檢查的回溯掃描前預解析 `eTime`，目標列只解析一次。
+- 「刻意未動的部分」三項結案分析：
+  - **Room 索引**：不需要——所有 SQL 路徑走主鍵自動索引或 rowid，日期篩選在記憶體進行，沒有查詢路徑需要新索引。
+  - **`Integration.remind()` 全表掃描**：v1.8.8 後未設定提醒時直接返回，每日至多執行一次，重寫收益已達成。
+  - **`DriveApi.storeVerified` 多重驗證**：保留完整校驗，不冒一致性風險（原決策不變）。
+- 此變更以 versionCode 38 / versionName 1.8.9 發布（功能 commit `5752daa`、bump commit `eecf3ef`、tag `v1.8.9`），91 項單元測試、7 項模擬器測試通過。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
