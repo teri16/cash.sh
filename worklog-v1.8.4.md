@@ -239,6 +239,16 @@
 - `MainActivity.kt`：歷史列預先串接顯示字串；TransactionLine 列號、日期與分類字串改 `remember`，縮放或忙碌狀態重組不再重新截串。
 - 此變更以 versionCode 55 / versionName 1.9.0 發布（功能 commit `d703adb`、bump commit `0ebc304`、tag `v1.9.0`），91 項單元測試、7 項模擬器測試通過，v1.8.25 原地升級驗證資產保留。
 
+## 發布後追加二十三（合併面板與列快照批次，對應下一次發布）。
+
+- `Vault.kt`：MergePanel 摘要、還原切換與確認按鈕兩態標籤改 `remember`；合併採用目標字串 hoist 為常數；估值、分頁與衝突列字串改 `remember`，開關與按鍵重組不再逐列 money()／line() 串接。
+- `Shortcuts.kt`：確認刪除多筆的淨額與列字串改 `remember(vm.toDelete)`；批次記帳的欄位編號與列預覽字串改 `remember`，欄位按鍵重組不再重新 sumOf、parse 後串接。
+- `Privacy.kt`：背景鎖定逾時標籤改 `remember(timeout)`；截圖與多工預覽開關兩態標籤 hoist 為常數。
+- `Portfolio.kt`：投資／負債按鈕兩態標籤與金額欄標題 hoist 為常數表，名稱、金額欄按鍵不再串接。
+- `FavoritePanel.kt`：標題字串改 `remember(income,notes)`；常用列快照（標籤與動作按鈕）改 `remember`，搜尋按鍵重組不再逐列串接 ★ 前綴或 buildList。
+- `SchedulePanel.kt`：排程列快照（標題、副標、狀態、動作按鈕）改 `PlanRow` remember，列內 Field 按鍵重組不再逐列 text()／frequency() 串接或 buildList。
+- `MainActivity.kt`：定期預留字串改 `remember(reserved)`。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
