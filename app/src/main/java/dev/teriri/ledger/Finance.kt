@@ -152,8 +152,11 @@ fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
     val handled=finance.handled.toMutableSet()
     val plans=if(old==null) finance.plans+draft else {
         checkInput(old in finance.plans && !old.cancelled,"排程已變更，請重新開啟")
-        checkInput(finance.waiting.keys.none { it.startsWith(old.id+"@") },"請先入帳或跳過待處理款項")
-        val done=finance.handled.filter { it.startsWith(old.id+"@") }.map { LocalDate.parse(it.substringAfter('@')) }
+        // 前綴提出迴圈；handled 掃描單遍收集已處理日期。
+        val prefix=old.id+"@"
+        checkInput(finance.waiting.keys.none { it.startsWith(prefix) },"請先入帳或跳過待處理款項")
+        val done=ArrayList<LocalDate>()
+        for(k in finance.handled) if(k.startsWith(prefix)) done.add(LocalDate.parse(k.substringAfter('@')))
         checkInput(old.unit!="once" || done.isEmpty(),"此單次排程已處理")
         val floor=periodStart(draft.unit,day,finance.prefs.week)
         val next=periodEnd(draft.unit,floor)
@@ -161,9 +164,9 @@ fun Book.replacePlan(old:Schedule?,draft:Schedule,day:LocalDate):Book {
         // Carry an advance skip to the new billing date within the same calendar period.
         if(old.unit==draft.unit && draft.unit in listOf("week","month","year")) {
             val active=draft.copy(paused=false,resumeOn=null)
-            done.filter { it>day }.forEach { skipped ->
+            for(skipped in done) if(skipped>day) {
                 val first=periodStart(draft.unit,skipped,finance.prefs.week)
-                active.dates(first,periodEnd(draft.unit,first).minusDays(1)).forEach { handled.add(old.id+"@"+it) }
+                active.dates(first,periodEnd(draft.unit,first).minusDays(1)).forEach { handled.add(prefix+it) }
             }
         }
         val effective=if(done.any { it>=floor && it<next }) next else day

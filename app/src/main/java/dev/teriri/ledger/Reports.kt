@@ -189,12 +189,17 @@ fun Book.report(command:String,now:LocalDate,week:Int=finance.prefs.week):Report
             }
             if(scope=="year" || reportYear.matches(scope)) {
                 lines.add("月份   收入 / 支出 / 結餘")
-                val byMonth=rows.groupBy { it.date.substring(5,7).toInt() }
+                // 單遍：每月收入與支出同時累加，不再 groupBy 配置每月中間清單。
+                val monthly=linkedMapOf<Int,LongArray>()
+                for(r in rows) {
+                    val acc=monthly.getOrPut(r.date.substring(5,7).toInt()) { LongArray(2) }
+                    acc[0]+=r.netIncome
+                    acc[1]+=r.netExpense
+                }
                 for(m in 1..span.end.monthValue) {
-                    val monthly=byMonth[m].orEmpty()
-                    var income=0L
-                    var out=0L
-                    for(e in monthly) { income+=e.netIncome; out+=e.netExpense }
+                    val acc=monthly[m]
+                    val income=acc?.get(0) ?: 0L
+                    val out=acc?.get(1) ?: 0L
                     lines.add("$m 月  "+income.money()+"/"+out.money()+"/"+(income-out).money())
                 }
             }

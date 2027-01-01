@@ -64,7 +64,8 @@ internal fun CashModel.setGoal(value:Long) {
 internal fun BudgetPlan(vm:CashModel,book:Book) {
     val state=remember(book,vm.day) { book.budgetView(vm.day) }
     val f=book.finance
-    val limit=book.budget(vm.day)
+    // budget() 每次重組都掃描預算表鍵；同一 (book,day) 只解析一次。
+    val limit=remember(book,vm.day) { book.budget(vm.day) }
     val goal=f.savingGoal
     Label("每日可用 "+state.daily.money()+" 元 · 含今天",mint)
     Label("預留扣款 "+state.reserved.money()+" · 可用資金 "+state.funds.money(),muted,13)

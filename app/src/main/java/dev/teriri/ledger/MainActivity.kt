@@ -161,7 +161,9 @@ fun ColumnScope.Ledger(vm: CashModel, book: Book) {
             style=mono.copy(color=if(summary.today<0) mint else coral,fontWeight=FontWeight.Bold,textAlign=TextAlign.End),
             maxLines=1,autoSize=TextAutoSize.StepBased(7.sp,prefs.large.sp))
     }
-    if(vm.day.toString() in book.finance.noSpend) Label("✓ 今日無消費",mint,13)
+    // 無消費標記檢查每次重組不再重新串接日期字串。
+    val noSpendToday=remember(book,vm.day) { vm.day.toString() in book.finance.noSpend }
+    if(noSpendToday) Label("✓ 今日無消費",mint,13)
     if(summary.scheduled!=0L) PairLine("今日定期扣款",summary.scheduled.expenseText(),if(summary.scheduled<0) mint else coral)
     Rule()
     val density=androidx.compose.ui.platform.LocalDensity.current
