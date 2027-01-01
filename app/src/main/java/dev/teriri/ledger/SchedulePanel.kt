@@ -23,13 +23,15 @@ fun RecurringOverview(vm:CashModel,b:Book) {
         }
         val paid=b.entries.filter { it.recurring && !it.income && it.date.startsWith(month) }
             .sortedByDescending { it.date }.map { "已扣 "+it.date.takeLast(5)+" "+it.memo.ifBlank { it.category }+" −"+it.amount.money() }
-        upcoming.filter { it.startsWith("待") }+paid+upcoming.filterNot { it.startsWith("待") }
+        // 行尾空白摺入 remember 區塊，重組不再逐行重新串接。
+        (upcoming.filter { it.startsWith("待") }+paid+upcoming.filterNot { it.startsWith("待") })
+            .map { it+"   " }
     }
     Row(Modifier.fillMaxWidth().clickable { vm.submit("sub") }.padding(vertical=5.dp)) {
         Label("定期扣款 "+(if(lines.size>1) "› " else " "),blue,14)
         Row(Modifier.horizontalScroll(rememberScrollState())) {
             if(lines.isEmpty()) Label("尚無扣款 · sub",muted,14)
-            lines.forEach { Label(it+"   ",if(it.startsWith("待")) amber else ink,14) }
+            lines.forEach { Label(it,if(it.startsWith("待")) amber else ink,14) }
         }
     }
 }
@@ -38,6 +40,11 @@ private val cycles=linkedMapOf("month" to "每月","week" to "每週","year" to 
 // 週期選項與反查表只建一次：不再每次重複製清單，點擊反查也降為 O(1)。
 private val cycleValues=cycles.values.toList()
 private val cycleKeys=cycles.entries.associate { it.value to it.key }
+private val panelFilters=listOf("全部","待處理","執行中","暫停","已結束")
+// 統計模式表與兩組 Chips 按鍵只建一次，不再每次重組配置。
+private val statModes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend","月結" to "close")
+private val statFirstKeys=statModes.keys.take(3)
+private val statRestKeys=statModes.keys.drop(3)
 
 fun Schedule.frequency()=if(step==1) cycles.getValue(unit) else "每 "+step+" "+cycles.getValue(unit).removePrefix("每")
 
@@ -71,18 +78,21 @@ fun SchedulePanel(vm:CashModel,b:Book) {
     Label("新增定期扣款 · 預設每月自動入帳",muted,13)
     if(b.finance.plans.none { !it.cancelled }) Label("尚未設定排程")
     var filter by remember { mutableStateOf("全部") }
-    val filters=listOf("全部","待處理","執行中","暫停","已結束")
-    Chips(filters.map { if(it==filter) "● $it" else it }) { filter=it.removePrefix("● ") }
-    val plans=b.finance.plans.withIndex().filter { (_,p) ->
-        val d=open[p.id]?.firstOrNull()
-        !p.cancelled && when(filter) {
-            "待處理" -> d!=null && d.date<=vm.day
-            "暫停" -> p.paused
-            "已結束" -> !p.paused && d==null
-            "執行中" -> !p.paused && d!=null
-            else -> true
-        }
-    }.sortedBy { open[it.value.id]?.firstOrNull()?.date ?: LocalDate.MAX }
+    Chips(panelFilters.map { if(it==filter) "● $it" else it }) { filter=it.removePrefix("● ") }
+    // 篩選與排序只在排程、待處理清單、篩選或日期變動時重算；
+    // 列內 Field 輸入引發的重组不再重新過濾＋排序全部排程。
+    val plans=remember(b.finance.plans,open,filter,vm.day) {
+        b.finance.plans.withIndex().filter { (_,p) ->
+            val d=open[p.id]?.firstOrNull()
+            !p.cancelled && when(filter) {
+                "待處理" -> d!=null && d.date<=vm.day
+                "暫停" -> p.paused
+                "已結束" -> !p.paused && d==null
+                "執行中" -> !p.paused && d!=null
+                else -> true
+            }
+        }.sortedBy { open[it.value.id]?.firstOrNull()?.date ?: LocalDate.MAX }
+    }
     if(plans.isEmpty() && filter!="全部") Label("沒有符合的排程",muted)
     plans.forEach { (i,p) ->
         val d=open[p.id]?.firstOrNull()
@@ -183,7 +193,6 @@ private fun PlanForm(vm:CashModel,b:Book,p:Schedule?,back:()->Unit) {
 
 @Composable
 fun StatPanel(vm:CashModel,b:Book) {
-    val modes=linkedMapOf("分類" to "cat","同期比較" to "compare","排行" to "top","資產" to "asset","趨勢" to "trend","月結" to "close")
     var view by remember { mutableStateOf("分類") }
     val host=LocalHost.current
     var from by remember(vm.day) { mutableStateOf<LocalDate?>(null) }
@@ -203,16 +212,21 @@ fun StatPanel(vm:CashModel,b:Book) {
             }
         },date.year,date.monthValue-1,date.dayOfMonth).show()
     }
-    val cmd=if(view=="月結") "stat close" else "stat "+modes.getValue(view)+(if(from==null) "" else " $start~$through")
+    val cmd=if(view=="月結") "stat close" else "stat "+statModes.getValue(view)+(if(from==null) "" else " $start~$through")
     LaunchedEffect(cmd) { vm.reportCommand=cmd }
     Label(if(view=="月結") "上月 · 月結" else if(from!=null) "自訂 · "+view else if(view=="趨勢") "近半年 · 趨勢" else "本月 · "+view,mint,17)
-    Chips(modes.keys.take(3)) { view=it }
-    Chips(modes.keys.drop(3)) { view=it }
+    Chips(statFirstKeys) { view=it }
+    Chips(statRestKeys) { view=it }
     Rule()
     if(view!="月結") Chips(listOf("開始日","結束日","重設")) { when(it) { "重設" -> { from=null; through=vm.day; vm.error="" }; else -> choose(it=="開始日") } }
     val lines=remember(b,cmd,vm.day) { b.report(cmd,vm.day).lines }
+    // 比較前綴與內文清單只在報表行或檢視變動時重切，重組不再重複 slice＋drop＋map。
+    val parts=remember(lines,view) {
+        (if(view=="同期比較") lines.slice(1..2).map { "本期"+it } else emptyList()) to
+            lines.drop(if(view=="月結") 1 else 5)
+    }
     Label(lines.first(),muted,13)
-    if(view=="同期比較") lines.slice(1..2).forEach { Label("本期"+it) }
-    lines.drop(if(view=="月結") 1 else 5).forEach { Label(it) }
+    parts.first.forEach { Label(it) }
+    parts.second.forEach { Label(it) }
     if(view=="分類" && lines.last().startsWith("──")) Label("此區間尚無支出",muted)
 }
