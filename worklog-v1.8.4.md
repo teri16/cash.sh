@@ -209,6 +209,14 @@
 - `Reports.kt`：`report()` 的模式與開關表 hoist 為頂層常數，不再每次呼叫配置。
 - 此變更以 versionCode 52 / versionName 1.8.23 發布（功能 commit `4aba428`、bump commit `85dbfe1`、tag `v1.8.23`），91 項單元測試、7 項模擬器測試通過，v1.8.22 原地升級驗證資產保留。
 
+## 發布後追加二十（常數 hoist 與快捷列面板按鍵解析快取，對應 v1.8.24）。
+
+- `Panels.kt`：Editor 的收入／支出旗標清單與 Setup 的主題清單 hoist 為頂層常數，重組不再配置。
+- `SchedulePanel.kt`：篩選列字串改 `remember(filter)`，列內 Field 按鍵不再重新串接；StatPanel 日期選項 hoist 為常數。
+- `Shortcuts.kt`：快捷列說明字串 hoist 為常數；快捷列面板的按鍵解析改 `remember(value)`，按鍵不再每次 split＋filter＋distinct。
+- `Privacy.kt`：逾時選項清單 hoist 為常數。
+- 此變更以 versionCode 53 / versionName 1.8.24 發布（功能 commit `8d27351`、bump commit `a11270e`、tag `v1.8.24`），91 項單元測試、7 項模擬器測試通過，v1.8.23 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
