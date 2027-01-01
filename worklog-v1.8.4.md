@@ -96,6 +96,13 @@
   - **`DriveApi.storeVerified` 多重驗證**：保留完整校驗，不冒一致性風險（原決策不變）。
 - 此變更以 versionCode 38 / versionName 1.8.9 發布（功能 commit `5752daa`、bump commit `eecf3ef`、tag `v1.8.9`），91 項單元測試、7 項模擬器測試通過。
 
+## 發布後追加六：主輸入欄改用完整鍵盤（同日，發布為 v1.8.10）
+
+- `MainActivity.kt`：主記帳輸入欄的 `KeyboardType.Number`（純數字鍵盤）改為 `KeyboardType.Text`（完整輸入鍵盤＋數字列），並加 `autoCorrect=false` 避免 IME 自動修正干擾金額、算式與指令；中文輸入與數字列皆保留，`ImeAction.Send` 送出行為不變。
+- 編輯面板的金額欄本來即用 `KeyboardType.Text`，不受影響；預算、PIN、備份間隔等純數字設定欄仍維持 `KeyboardType.Number`。
+- 驗證：`dumpsys input_method` 確認主輸入欄 editor 為 `inputType=0x1`（TYPE_CLASS_TEXT）、`noAutoCorrect`、imeOptions 含 IME_ACTION_SEND。
+- 此變更以 versionCode 39 / versionName 1.8.10 發布（功能 commit `386841f`、bump commit `4aac4ab`、tag `v1.8.10`），91 項單元測試、7 項模擬器測試通過，v1.8.9 原地升級資產 3,000 保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
