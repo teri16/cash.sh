@@ -217,6 +217,13 @@
 - `Privacy.kt`：逾時選項清單 hoist 為常數。
 - 此變更以 versionCode 53 / versionName 1.8.24 發布（功能 commit `8d27351`、bump commit `a11270e`、tag `v1.8.24`），91 項單元測試、7 項模擬器測試通過，v1.8.23 原地升級驗證資產保留。
 
+## 發布後追加二十一（預算列快取與設定面板清單 hoist，對應 v1.8.25）。
+
+- `MainActivity.kt`：Ledger 預算餘額與進度條字串改 `remember(budgetLimit,summary,reserved)`，輸入欄按鍵重組不再重複 money() 格式化、字串重複與百分比格式化。
+- `Preferences.kt`：主題鍵值、字體、每週起始日與成功訊息清單 hoist 為頂層常數；數值列改 `remember`，自訂配色欄按鍵不再重配置六組 Triple。
+- `FavoritePanel.kt`：模式與色板選項清單 hoist 為頂層常數，面板重組不再配置。
+- 此變更以 versionCode 54 / versionName 1.8.25 發布（功能 commit `0401e84`、bump commit `43e650f`、tag `v1.8.25`），91 項單元測試、7 項模擬器測試通過，v1.8.24 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
