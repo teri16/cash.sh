@@ -211,7 +211,7 @@ abstract class LedgerDb: RoomDatabase() {
 
     private fun applyRows(dao:Journal, before:List<Entry>, after:List<Entry>,newOnly:Boolean=false):Book {
         // Editing an expense also moves its credits, including when undoing the edit.
-        // before 只建一次索引；分類變更與退款搬移兩個掃描都是线性成本。
+        // before 只建一次索引；分類變更與退款搬移兩個掃描都是線性成本。
         val beforeById=before.associateBy { it.id }
         val changes=linkedMapOf<String,String>()
         for(row in after) if(!row.income) {

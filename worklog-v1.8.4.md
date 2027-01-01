@@ -112,6 +112,16 @@
 - `DriveApi.kt`：版本輪替的建立時間只解析一次——`stamped = files.map { it to Instant.parse(it.created) }`，filter 與 sort 共用同一份時間戳，不再對同一字串重複 parse。
 - 此變更以 versionCode 40 / versionName 1.8.11 發布（功能 commit `9e5ddc2`、bump commit `8a69083`、tag `v1.8.11`），91 項單元測試、7 項模擬器測試通過，v1.8.10 原地升級資產 3,000 保留。
 
+## 發布後追加八：排程日期快取與入帳插入、報表掃描合併（同日，發布為 v1.8.12）
+
+- `Finance.kt`：`Schedule` 的 `start`／`end`／`resumeOn` 改為 `lazy` 解析（`startDay`／`endDay`／`resumeDay`），`validate()` 與 `dates()` 共用同一份結果；`outstanding()` 與 `settle()` 的 `minOfOrNull { LocalDate.parse(it.start) }` 改用 `startDay`，每次呼叫不再對所有排程重新 parse。
+- `Ledger.kt`：`categories()` 與 `frequentCategories()` 共用新的 `categoryCounts(income)` 單遍計算——出現順序的分類清單與每類計數一次完成，設定頁與輸入提示不再各自 `filter+groupBy` 全表掃描。
+- `Store.kt`：`writeRows()` 一般路徑以二分插入取代全表 `sortWith`（過濾後的清單仍有序，新增的少數幾筆以 `binarySearch` 插入）；`modify()` 的分類變更偵測與退款搬移共用同一份 `beforeById` 索引，兩個 O(n×m) 的 `any { old.id==it.id }` 巢狀掃描降為 O(n)。
+- `Reports.kt`：`stat asset` mode 的三次 entries 掃描（期初前總和、區間內總和、校正過濾）合併為兩趟線性迴圈——帳本與校正各掃一遍，依時間排序單遍分出期初與區間增減。
+- `Finance.kt`＋`BudgetPlan.kt`：`alerts()` 不再分別呼叫 `summary()`＋`reserved()`＋`budgetView()`（最多三趟全表掃描），改用單次 `budgetView(day)`；`BudgetView` 新增 `spent` 欄位，`spent+reserved` 即原 `summary.expense+reserved`，語意等價。
+- `SchedulePanel.kt`：總覽列的 `list.count { it.date<=vm.day }` 與 `b.reserved(vm.day)` 各自只計算一次，remember 區塊內的重複呼叫消除。
+- 此變更以 versionCode 41 / versionName 1.8.12 發布（功能 commit `edcdfb5`、bump commit `d328a4c`、tag `v1.8.12`），91 項單元測試、7 項模擬器測試通過，v1.8.11 原地升級驗證資產保留。
+
 ## 已知限制
 
 - 尚未完成實機與真實 Drive 帳號驗收（release notes 已誠實標註）。
