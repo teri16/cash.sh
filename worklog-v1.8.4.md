@@ -239,7 +239,7 @@
 - `MainActivity.kt`：歷史列預先串接顯示字串；TransactionLine 列號、日期與分類字串改 `remember`，縮放或忙碌狀態重組不再重新截串。
 - 此變更以 versionCode 55 / versionName 1.9.0 發布（功能 commit `d703adb`、bump commit `0ebc304`、tag `v1.9.0`），91 項單元測試、7 項模擬器測試通過，v1.8.25 原地升級驗證資產保留。
 
-## 發布後追加二十三（合併面板與列快照批次，對應下一次發布）。
+## 發布後追加二十三（合併面板與列快照批次，對應 v1.9.1）。
 
 - `Vault.kt`：MergePanel 摘要、還原切換與確認按鈕兩態標籤改 `remember`；合併採用目標字串 hoist 為常數；估值、分頁與衝突列字串改 `remember`，開關與按鍵重組不再逐列 money()／line() 串接。
 - `Shortcuts.kt`：確認刪除多筆的淨額與列字串改 `remember(vm.toDelete)`；批次記帳的欄位編號與列預覽字串改 `remember`，欄位按鍵重組不再重新 sumOf、parse 後串接。
@@ -254,6 +254,7 @@
 - `DrivePanel.kt`：連結按鈕兩態標籤改 `remember(settings.account)`。
 - `SettingsHub.kt`：規則／別名面板收支切換 chips 與欄位標題表 hoist；移除切換與提交按鈕標籤常數化。
 - `Vault.kt`：外部資料夾按鈕兩態標籤 hoist。
+- 此變更以 versionCode 56 / versionName 1.9.1 發布（功能 commits `633133a`、`56afc07`、bump commit `59e74f9`、tag `v1.9.1`），91 項單元測試、7 項模擬器測試通過，v1.9.0 原地升級驗證資產保留。
 
 ## 已知限制
 
