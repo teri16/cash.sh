@@ -11,6 +11,12 @@ class DeviceTest {
     private fun <T> LedgerDb.use(block:(LedgerDb)->T):T = try { block(this) } finally { close() }
     @get:Rule val screen = createAndroidComposeRule<MainActivity>()
 
+    // 干净安装会重置 runtime 权限；先授予通知权限，避免排程 Confirm 弹出系统授权框盖住 Activity。
+    @Before fun grantNotifications() {
+        val instr=InstrumentationRegistry.getInstrumentation()
+        instr.uiAutomation.executeShellCommand("pm grant ${instr.targetContext.packageName} android.permission.POST_NOTIFICATIONS").close()
+    }
+
     @Test fun encryptedLifecycle() {
         fun temporaryKey()=java.util.UUID.randomUUID().toString()
         val localKey=temporaryKey()
