@@ -69,6 +69,12 @@ fun Toolbar(vm:CashModel, book:Book) {
                     }
                     }
                     }
+                } else {
+                    // 輸入時提供四鍵：@ 觸發分類候選、tab 套用第一個建議（與 ↑↓ 同列）。
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        Key("@",!vm.busy) { if('@' !in vm.input) vm.input=(vm.input.trimEnd()+" @").take(1200); vm.error="" }
+                        Key("tab",!vm.busy) { suggestions.firstOrNull()?.let { replace(it.value) } }
+                    }
                 }
             }
         }
